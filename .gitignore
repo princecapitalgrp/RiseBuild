@@ -1,8 +1,52 @@
-node_modules
-.expo
-*.log
+# ── Dependencies ───────────────────────────────────────────────────────────────
+node_modules/
+
+# ── Expo ───────────────────────────────────────────────────────────────────────
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# ── Environment & secrets ──────────────────────────────────────────────────────
 .env
-.DS_Store
+.env.*
+!.env.example
 GoogleService-Info.plist
 
+# ── macOS clutter ──────────────────────────────────────────────────────────────
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V3
+.Trashes
+Icon?
 
+# ── Log files (all patterns) ───────────────────────────────────────────────────
+*.log
+pod-install*.log
+build_*.log
+npm_install_*.log
+
+# ── Hermes runtime ─────────────────────────────────────────────────────────────
+.hermes/
+
+# ── Codegraph (local tool, machine-specific) ───────────────────────────────────
+# .codegraph/ is kept — it holds config and lock used by the analysis tool.
+# Its own .gitignore handles the generated/cache files inside it.
+
+# ── Claude local settings ──────────────────────────────────────────────────────
+.claude/settings.local.json
+
+# ── Editor artifacts ───────────────────────────────────────────────────────────
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# ── TypeScript build output ────────────────────────────────────────────────────
+*.tsbuildinfo
+
+# ── iOS native (managed by ios/.gitignore) ─────────────────────────────────────
+# ios/ is tracked intentionally — it contains the Expo prebuild output.
+# ios/build/, ios/Pods/, and DerivedData are excluded via ios/.gitignore.
