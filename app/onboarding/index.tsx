@@ -47,7 +47,7 @@ export default function OnboardingIndex() {
     <OnboardingFlow
       onComplete={() => {
         // Replace the onboarding stack so back navigation goes to today, not back here
-        router.replace('/(app)/today');
+        router.replace('/(app)/(tabs)/today' as never);
       }}
     />
   );

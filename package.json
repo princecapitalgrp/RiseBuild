@@ -6,6 +6,8 @@
     "start": "expo start",
     "android": "expo run:android",
     "ios": "expo run:ios",
+    "codegen:ios": "node node_modules/react-native/scripts/generate-codegen-artifacts.js -p . -o ios -t ios",
+    "build:ios:sim": "./run_build.sh",
     "test": "jest --watchAll",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit"
@@ -39,7 +41,6 @@
   },
   "devDependencies": {
     "@babel/core": "^7.29.0",
-    "@react-native-community/cli": "^20.1.3",
     "@testing-library/react-native": "^13.3.3",
     "@types/react": "~18.3.12",
     "@typescript-eslint/eslint-plugin": "^7.18.0",

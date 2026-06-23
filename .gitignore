@@ -50,3 +50,9 @@ npm_install_*.log
 # ── iOS native (managed by ios/.gitignore) ─────────────────────────────────────
 # ios/ is tracked intentionally — it contains the Expo prebuild output.
 # ios/build/, ios/Pods/, and DerivedData are excluded via ios/.gitignore.
+
+# Brainstorming visual companion
+.superpowers/
+
+# Throwaway visual previews (brainstorming aids)
+.preview/

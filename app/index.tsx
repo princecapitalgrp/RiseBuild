@@ -10,7 +10,7 @@ import { profileRepository } from '@/repositories/ProfileRepository';
  * Root index — session detection gate.
  *
  * Routing logic (runs synchronously on mount — all reads are MMKV):
- *   authenticated     → UserProfile exists with onboardingCompleted=true → /(app)/today
+ *   authenticated     → UserProfile exists with onboardingCompleted=true → /(app)/(tabs)/today
  *   pending_onboarding → draft session key present, no completed profile → /onboarding
  *                        (OnboardingFlow restores to auth gate via fast-forward)
  *   none              → no draft, no profile → /onboarding (fresh start)
@@ -25,7 +25,7 @@ export default function RootIndex() {
     const userProfile = profileRepository.getUserProfile();
 
     if (userProfile?.onboardingCompleted === true) {
-      router.replace('/(app)/today');
+      router.replace('/(app)/(tabs)/today' as never);
       return;
     }
 

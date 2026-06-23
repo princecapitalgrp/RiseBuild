@@ -18,6 +18,7 @@ import type {
   OperatingMode,
   OperatingPlan,
   OperatingState,
+  PlanStep,
   SeasonalFocus,
   ComplexityTolerance,
 } from '../domain/types';
@@ -284,7 +285,7 @@ function scoreD2(plan: OperatingPlan, archetype: Archetype, mode: OperatingMode,
 }
 
 function scoreD3(plan: OperatingPlan, availableWindow: number, complexity: ComplexityTolerance, mode: OperatingMode, archetype: Archetype): DimensionResult {
-  const totalDuration = plan.mainSequence.reduce((s, b) => s + b.durationMinutes, 0);
+  const totalDuration = plan.mainSequence.reduce((s: number, b: PlanStep) => s + b.durationMinutes, 0);
   const blockCount = plan.mainSequence.length;
 
   if (totalDuration > availableWindow + 2) {
@@ -341,7 +342,7 @@ function scoreD4(plan: OperatingPlan): DimensionResult {
   }
 
   // noticed[] uses enum labels (LOW/HIGH) not specific values — borderline
-  const hasSpecificEnergy = noticed.some(n =>
+  const hasSpecificEnergy = noticed.some((n: string) =>
     n.includes('low') || n.includes('moderate') || n.includes('high')
   );
 
@@ -411,8 +412,8 @@ const archetypeActionSeen: Record<string, Set<string>> = {};
 
 function scoreD7(plan: OperatingPlan, archetype: Archetype, mode: OperatingMode): DimensionResult {
   // Full action fingerprint: sequence of blockType:action pairs
-  const actionFingerprint = plan.mainSequence.map(b => `${b.blockType}:${b.action}`).join('||');
-  const sequenceFingerprint = plan.mainSequence.map(b => `${b.blockType}:${b.title}`).join('→');
+  const actionFingerprint = plan.mainSequence.map((b: PlanStep) => `${b.blockType}:${b.action}`).join('||');
+  const sequenceFingerprint = plan.mainSequence.map((b: PlanStep) => `${b.blockType}:${b.title}`).join('→');
 
   const actionKey = `${archetype}:actions`;
   if (!archetypeActionSeen[actionKey]) {
@@ -440,8 +441,8 @@ function scoreD7(plan: OperatingPlan, archetype: Archetype, mode: OperatingMode)
 // ─── Verdict combinator ───────────────────────────────────────────────────────
 
 function computeVerdict(scores: DimensionResult[]): Verdict {
-  if (scores.some(s => s.score === 'FAIL')) return 'RED';
-  if (scores.some(s => s.score === 'BORDERLINE')) return 'YELLOW';
+  if (scores.some((s: DimensionResult) => s.score === 'FAIL')) return 'RED';
+  if (scores.some((s: DimensionResult) => s.score === 'BORDERLINE')) return 'YELLOW';
   return 'GREEN';
 }
 
