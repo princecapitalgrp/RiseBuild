@@ -30,9 +30,11 @@ import {
   Platform,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { Colors } from '../../design/tokens';
+import { Colors, PaletteC } from '../../design/tokens';
+import { LivingBackground } from '../../components/background/LivingBackground';
 import { ExecutionTracker } from '../../engine/ExecutionTracker';
 import { profileRepository } from '../../repositories/ProfileRepository';
+import { localAnalyticsService } from '../../services/LocalAnalyticsService';
 import type { OperatingMode, OperatingPlan, PlanStep } from '../../../domain/types';
 
 // ─── Props ────────────────────────────────────────────────────────────────────
@@ -108,6 +110,7 @@ function UncertaintySection({ items }: { items: string[] }) {
         style={styles.uncertaintyToggle}
         onPress={() => setExpanded(e => !e)}
         activeOpacity={0.7}
+        accessibilityRole="button"
       >
         <Text style={styles.uncertaintyToggleText}>
           {expanded ? 'Hide' : 'What the system wasn\'t sure about'}
@@ -168,6 +171,7 @@ function BlockCard({ step, status, isNextUp, onStart, onComplete, onSkip }: Bloc
             style={styles.doneButton}
             onPress={onComplete}
             activeOpacity={0.8}
+            accessibilityRole="button"
           >
             <Text style={styles.doneButtonText}>Done</Text>
           </TouchableOpacity>
@@ -175,6 +179,7 @@ function BlockCard({ step, status, isNextUp, onStart, onComplete, onSkip }: Bloc
             style={styles.skipButton}
             onPress={onSkip}
             activeOpacity={0.8}
+            accessibilityRole="button"
           >
             <Text style={styles.skipButtonText}>Skip</Text>
           </TouchableOpacity>
@@ -186,6 +191,7 @@ function BlockCard({ step, status, isNextUp, onStart, onComplete, onSkip }: Bloc
           style={styles.startButton}
           onPress={onStart}
           activeOpacity={0.8}
+          accessibilityRole="button"
         >
           <Text style={styles.startButtonText}>Start</Text>
         </TouchableOpacity>
@@ -252,8 +258,14 @@ export function PlanView({ plan, intention, onSessionComplete, onAbandon }: Plan
   const handleCompleteSession = useCallback(() => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     tracker.completeSession();
+    localAnalyticsService.record('session_completed', {
+      operatingMode: plan.operatingMode,
+      totalBlocks: plan.mainSequence.length,
+      blocksCompleted: Object.values(blockStatuses).filter(status => status === 'completed').length,
+      blocksSkipped: Object.values(blockStatuses).filter(status => status === 'skipped').length,
+    });
     onSessionComplete(tracker);
-  }, [tracker, onSessionComplete]);
+  }, [blockStatuses, plan.mainSequence.length, plan.operatingMode, tracker, onSessionComplete]);
 
   const handleAbandon = useCallback(() => {
     tracker.abandonSession();
@@ -263,17 +275,21 @@ export function PlanView({ plan, intention, onSessionComplete, onAbandon }: Plan
   // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.contentContainer}
-      showsVerticalScrollIndicator={false}
-    >
+    <View style={styles.root}>
+      <LivingBackground mode={plan.operatingMode} />
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.contentContainer}
+        showsVerticalScrollIndicator={false}
+      >
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity
           style={styles.abandonButton}
           onPress={handleAbandon}
           activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Back"
         >
           <Text style={styles.abandonText}>←</Text>
         </TouchableOpacity>
@@ -315,21 +331,27 @@ export function PlanView({ plan, intention, onSessionComplete, onAbandon }: Plan
         onPress={handleCompleteSession}
         disabled={!allBlocksDone}
         activeOpacity={0.85}
+        accessibilityRole="button"
       >
         <Text style={styles.completeButtonText}>Complete session</Text>
       </TouchableOpacity>
 
       <View style={styles.bottomSpacer} />
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
-  container: {
+  root: {
     flex: 1,
-    backgroundColor: Colors.background,
+    backgroundColor: PaletteC.deepCharcoal,
+  },
+  scroll: {
+    flex: 1,
+    backgroundColor: 'transparent',
   },
   contentContainer: {
     paddingHorizontal: 24,
