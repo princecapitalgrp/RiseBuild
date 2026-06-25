@@ -1,38 +1,45 @@
 /**
  * src/machines/onboardingMachine.ts
  *
- * XState v5 machine for the 10-question onboarding flow.
+ * XState v5 machine for the v2 onboarding flow — aligned verbatim to the recruitment
+ * Google Form (17 questions, in form order).
  *
- * State graph (10 states):
- *   sleepWindow → agencyStructure → pressureResponse → complexity
- *   → sensoryRegulation → theWeight → seasonalFocus
+ * The six scenario questions (Q4–Q9) collect raw answers; on entry to archetypeReveal,
+ * computeAndSaveArchetype derives the archetype 2×2 (weighted tally), classifies the
+ * Q13 free text into DesiredCategory on-device, and derives the engine fields the form
+ * no longer asks as enums (seasonalFocus, movementBaseline, preferredDuration).
+ *
+ * Form order:
+ *   naturalTiredTime → bedTime → wakeTime
+ *   → firstFifteen → workspaceShape → complimentResponse → disruptionResponse
+ *   → highStakes → aheadOfSchedule
+ *   → theWeight → weightUrgency → goals90Days → desiredFeeling → dreamMorningRoutine
+ *   → availableTime → existingRoutine → hardestMoment
  *   → archetypeReveal → authGate → complete (final)
  *
- * Context accumulates Partial<OnboardingProfile> step by step.
- * Guards check event payload — not context — because context is only
- * updated AFTER a guard passes (via the assign action that follows).
- *
- * State restoration (after app purge mid-onboarding):
- *   OnboardingFlow reads getDraftSession() + getCurrentOnboardingStep()
- *   from SessionRepository, creates an actor with the saved context as
- *   input, fast-forwards via synthetic NEXT events to the correct step,
- *   and passes the resulting snapshot to useMachine().
- *
- * MMKV writes happen inside assign actions — synchronous and safe.
- * No async operations live inside the machine.
+ * Guards inspect the event PAYLOAD, not context. MMKV writes are synchronous assign actions.
  */
 
 import { setup, assign } from 'xstate';
 import type { SnapshotFrom } from 'xstate';
 import type { OnboardingProfile } from '../../domain/types';
 import { calculateArchetype } from '../domain/archetypes';
+import {
+  deriveAgency,
+  derivePressure,
+  deriveArchetypeConfidence,
+  classifyDesiredState,
+  deriveSeasonalFocus,
+  deriveMovementBaseline,
+  deriveAvailableMinutes,
+  ONBOARDING_DEFAULTS,
+} from '../domain/onboardingDerivation';
 import { profileRepository } from '../repositories/ProfileRepository';
 import { sessionRepository } from '../repositories/SessionRepository';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export type OnboardingMachineContext = Partial<OnboardingProfile> & {
-  /** Set when an auth attempt fails. Cleared when auth is retried. */
   authError?: string;
 };
 
@@ -43,22 +50,43 @@ export type OnboardingMachineEvent =
   | { type: 'AUTH_COMPLETE'; uid: string }
   | { type: 'AUTH_FAILED'; error: string };
 
-// ─── Step index map ────────────────────────────────────────────────────────────
-// Maps machine state name → sequential 0-based index.
-// Used by OnboardingFlow to persist and restore position after purge.
+// ─── Step index map (form order) ────────────────────────────────────────────────
 
 export const ONBOARDING_STEP_INDEX: Readonly<Record<string, number>> = {
-  sleepWindow:       0,
-  agencyStructure:   1,
-  pressureResponse:  2,
-  complexity:        3,
-  sensoryRegulation: 4,
-  theWeight:         5,
-  seasonalFocus:     6,
-  archetypeReveal:   7,
-  authGate:          8,
-  complete:          9,
+  naturalTiredTime:    0,
+  bedTime:             1,
+  wakeTime:            2,
+  firstFifteen:        3,
+  workspaceShape:      4,
+  complimentResponse:  5,
+  disruptionResponse:  6,
+  highStakes:          7,
+  aheadOfSchedule:     8,
+  theWeight:           9,
+  weightUrgency:       10,
+  goals90Days:         11,
+  desiredFeeling:      12,
+  dreamMorningRoutine: 13,
+  availableTime:       14,
+  existingRoutine:     15,
+  hardestMoment:       16,
+  archetypeReveal:     17,
+  authGate:            18,
+  complete:            19,
 } as const;
+
+const TIRED_TIMES = ['before_10pm', '10pm_midnight', 'midnight_2am', 'after_2am'];
+const FIRST_FIFTEEN = ['jumps_ahead', 'needs_clear', 'steady', 'slow_heavy'];
+const WORKSPACE = ['safe_mode', 'too_many_tabs', 'finish_then_next', 'buzz_refresh'];
+const COMPLIMENT = ['as_planned', 'glad_noticed', 'know_better', 'got_lucky'];
+const DISRUPTION = ['protect', 'find_later', 'wake_earlier', 'worth_it'];
+const HIGH_STAKES = ['cram', 'step_away', 'reorganize', 'distract'];
+const AHEAD = ['pull_forward', 'longer_break', 'redo', 'check_phone'];
+const WEIGHT_URGENCY = ['48h_actionable', 'unresolvable', 'small_avoided', 'big_untouched'];
+const AVAILABLE = ['under_30', '30_60', '60_90', 'over_90'];
+
+const oneOf = (arr: string[], v: unknown): boolean => typeof v === 'string' && arr.includes(v);
+const nullOrString = (v: unknown): boolean => v === null || typeof v === 'string';
 
 // ─── Machine ──────────────────────────────────────────────────────────────────
 
@@ -69,13 +97,7 @@ export const onboardingMachine = setup({
     input: {} as Partial<OnboardingProfile> | undefined,
   },
 
-  // ── Actions ─────────────────────────────────────────────────────────────────
-
   actions: {
-    /**
-     * Merges NEXT event payload into context and persists the updated draft.
-     * Used on every NEXT transition for question steps.
-     */
     mergeAndSavePayload: assign(({ context, event }) => {
       if (event.type !== 'NEXT') return {};
       const updates = event.payload ?? {};
@@ -83,30 +105,34 @@ export const onboardingMachine = setup({
       return updates;
     }),
 
-    /**
-     * Sets theWeight to null (explicit skip) and persists the draft.
-     * Called when the user sends SKIP on the theWeight step.
-     */
     skipTheWeightAndSave: assign(({ context }) => {
-      const updates = { theWeight: null as string | null };
+      const updates = { theWeight: '' };
       sessionRepository.saveDraftSession({ ...context, ...updates });
       return updates;
     }),
 
     /**
-     * Runs on entry to archetypeReveal.
-     * Computes the archetype from agencyStructure × pressureResponse,
-     * updates context with the result, and persists the draft
-     * (uid is still empty — the real uid is set at AUTH_COMPLETE).
+     * On entry to archetypeReveal: derive the archetype 2×2 from the six scenario answers
+     * (weighted tally), classify Q13 into DesiredCategory on-device, and derive the engine
+     * fields the form no longer asks as enums.
      */
     computeAndSaveArchetype: assign(({ context }) => {
-      const result = calculateArchetype(context);
+      const agencyStructure = deriveAgency(context);
+      const pressureResponse = derivePressure(context);
+      const { archetype, translation } = calculateArchetype({ agencyStructure, pressureResponse });
       const now = new Date().toISOString();
       const updates = {
-        archetype: result.archetype,
-        archetypeTranslation: result.translation,
-        archetypeConfidence: result.confidence,
-        schemaVersion: '1.0',
+        agencyStructure,
+        pressureResponse,
+        archetype,
+        archetypeTranslation: translation,
+        archetypeConfidence: deriveArchetypeConfidence(context),
+        desiredState: classifyDesiredState(context.desiredMorningFeelingText),
+        seasonalFocus: deriveSeasonalFocus(archetype),
+        movementBaseline: deriveMovementBaseline(context.existingRoutine),
+        preferredDuration: deriveAvailableMinutes(context.availableMorningTime),
+        ...ONBOARDING_DEFAULTS,
+        schemaVersion: '2.0' as const,
         createdAt: context.createdAt ?? now,
         updatedAt: now,
       };
@@ -114,17 +140,11 @@ export const onboardingMachine = setup({
       return updates;
     }),
 
-    /**
-     * Runs on AUTH_COMPLETE.
-     * Assembles the full OnboardingProfile with the real uid,
-     * saves it via profileRepository, and clears the draft session.
-     * Also records the first session date (idempotent).
-     */
     saveOnboardingComplete: assign(({ context, event }) => {
       if (event.type !== 'AUTH_COMPLETE') return {};
       const now = new Date().toISOString();
       const profile: OnboardingProfile = {
-        schemaVersion: context.schemaVersion ?? '1.0',
+        schemaVersion: '2.0',
         uid: event.uid,
         createdAt: context.createdAt ?? now,
         updatedAt: now,
@@ -141,8 +161,28 @@ export const onboardingMachine = setup({
         needsRationale: context.needsRationale!,
         overwhelmStyle: context.overwhelmStyle!,
         sensoryStyle: context.sensoryStyle!,
-        theWeight: context.theWeight ?? null,
+        theWeight: context.theWeight ?? '',
+        weightProfile: context.weightProfile ?? null,
         seasonalFocus: context.seasonalFocus!,
+        naturalTiredTime: context.naturalTiredTime ?? null,
+        bedTime: context.bedTime ?? null,
+        postWorkWorkoutMinutes: context.postWorkWorkoutMinutes ?? null,
+        hardestMorningMoment: context.hardestMorningMoment ?? null,
+        sleepMinimumHours: context.sleepMinimumHours ?? null,
+        existingRoutine: context.existingRoutine ?? null,
+        desiredState: context.desiredState ?? null,
+        // v2 form-aligned raw answers
+        firstFifteen: context.firstFifteen ?? null,
+        workspaceShape: context.workspaceShape ?? null,
+        complimentResponse: context.complimentResponse ?? null,
+        disruptionResponse: context.disruptionResponse ?? null,
+        highStakesResponse: context.highStakesResponse ?? null,
+        aheadAction: context.aheadAction ?? null,
+        weightUrgency: context.weightUrgency ?? null,
+        goals90Days: context.goals90Days ?? null,
+        desiredMorningFeelingText: context.desiredMorningFeelingText ?? null,
+        dreamMorningRoutine: context.dreamMorningRoutine ?? null,
+        availableMorningTime: context.availableMorningTime ?? null,
         wakeState: context.wakeState,
       };
       profileRepository.saveOnboardingProfile(profile);
@@ -151,188 +191,182 @@ export const onboardingMachine = setup({
       return { uid: event.uid, updatedAt: now };
     }),
 
-    /** Records the auth error message into context so the UI can display it. */
     recordAuthError: assign(({ event }) => {
       if (event.type !== 'AUTH_FAILED') return {};
       return { authError: event.error };
     }),
 
-    /** Clears any stale auth error from context before a retry. */
     clearAuthError: assign(() => ({ authError: undefined as string | undefined })),
   },
 
-  // ── Guards ──────────────────────────────────────────────────────────────────
-  // Guards inspect the EVENT PAYLOAD, not context.
-  // Context is only updated AFTER the guard passes (via the assign action).
-
   guards: {
+    hasTiredTime: ({ event }) => event.type === 'NEXT' && oneOf(TIRED_TIMES, event.payload?.naturalTiredTime),
+    hasBedTime: ({ event }) =>
+      event.type === 'NEXT' && typeof event.payload?.bedTime === 'string' && event.payload.bedTime.trim().length > 0,
     hasWakeTarget: ({ event }) =>
-      event.type === 'NEXT' &&
-      typeof event.payload?.wakeTarget === 'string' &&
-      event.payload.wakeTarget.trim().length > 0 &&
-      typeof event.payload?.preferredDuration === 'number',
-
-    hasAgencyStructure: ({ event }) =>
-      event.type === 'NEXT' &&
-      (event.payload?.agencyStructure === 'Author' ||
-        event.payload?.agencyStructure === 'Protagonist'),
-
-    hasPressureResponse: ({ event }) =>
-      event.type === 'NEXT' &&
-      (event.payload?.pressureResponse === 'Push' ||
-        event.payload?.pressureResponse === 'Pull'),
-
-    hasComplexity: ({ event }) =>
-      event.type === 'NEXT' &&
-      event.payload?.complexityTolerance !== undefined &&
-      event.payload?.needsRationale !== undefined,
-
-    hasSensoryRegulation: ({ event }) =>
-      event.type === 'NEXT' &&
-      event.payload?.sensoryStyle !== undefined &&
-      event.payload?.overwhelmStyle !== undefined,
-
-    hasSeasonalFocus: ({ event }) =>
-      event.type === 'NEXT' &&
-      event.payload?.seasonalFocus !== undefined &&
-      event.payload?.movementBaseline !== undefined,
+      event.type === 'NEXT' && typeof event.payload?.wakeTarget === 'string' && event.payload.wakeTarget.trim().length > 0,
+    hasFirstFifteen: ({ event }) => event.type === 'NEXT' && oneOf(FIRST_FIFTEEN, event.payload?.firstFifteen),
+    hasWorkspaceShape: ({ event }) => event.type === 'NEXT' && oneOf(WORKSPACE, event.payload?.workspaceShape),
+    hasComplimentResponse: ({ event }) => event.type === 'NEXT' && oneOf(COMPLIMENT, event.payload?.complimentResponse),
+    hasDisruptionResponse: ({ event }) => event.type === 'NEXT' && oneOf(DISRUPTION, event.payload?.disruptionResponse),
+    hasHighStakes: ({ event }) => event.type === 'NEXT' && oneOf(HIGH_STAKES, event.payload?.highStakesResponse),
+    hasAheadAction: ({ event }) => event.type === 'NEXT' && oneOf(AHEAD, event.payload?.aheadAction),
+    hasWeightUrgency: ({ event }) => event.type === 'NEXT' && oneOf(WEIGHT_URGENCY, event.payload?.weightUrgency),
+    hasAvailableTime: ({ event }) => event.type === 'NEXT' && oneOf(AVAILABLE, event.payload?.availableMorningTime),
+    hasGoals90Days: ({ event }) => event.type === 'NEXT' && nullOrString(event.payload?.goals90Days),
+    hasDesiredFeeling: ({ event }) => event.type === 'NEXT' && nullOrString(event.payload?.desiredMorningFeelingText),
+    hasDreamMorningRoutine: ({ event }) => event.type === 'NEXT' && nullOrString(event.payload?.dreamMorningRoutine),
+    hasExistingRoutine: ({ event }) => event.type === 'NEXT' && nullOrString(event.payload?.existingRoutine),
+    hasHardestMoment: ({ event }) => event.type === 'NEXT' && nullOrString(event.payload?.hardestMorningMoment),
   },
 }).createMachine({
   id: 'onboarding',
-  initial: 'sleepWindow',
+  initial: 'naturalTiredTime',
 
-  /** Input populates initial context — used for draft restoration after purge. */
-  context: ({ input }) => ({ ...(input ?? {}) }),
+  context: ({ input }) => ({
+    naturalTiredTime: null,
+    bedTime: null,
+    postWorkWorkoutMinutes: null,
+    hardestMorningMoment: null,
+    sleepMinimumHours: null,
+    existingRoutine: null,
+    desiredState: null,
+    firstFifteen: null,
+    workspaceShape: null,
+    complimentResponse: null,
+    disruptionResponse: null,
+    highStakesResponse: null,
+    aheadAction: null,
+    weightUrgency: null,
+    goals90Days: null,
+    desiredMorningFeelingText: null,
+    dreamMorningRoutine: null,
+    availableMorningTime: null,
+    ...(input ?? {}),
+  }),
 
   states: {
-
-    // ── Question steps ─────────────────────────────────────────────────────
-
-    sleepWindow: {
+    naturalTiredTime: {
+      on: { NEXT: { guard: 'hasTiredTime', actions: 'mergeAndSavePayload', target: 'bedTime' } },
+    },
+    bedTime: {
       on: {
-        NEXT: {
-          guard: 'hasWakeTarget',
-          actions: 'mergeAndSavePayload',
-          target: 'agencyStructure',
-        },
+        NEXT: { guard: 'hasBedTime', actions: 'mergeAndSavePayload', target: 'wakeTime' },
+        BACK: { target: 'naturalTiredTime' },
+      },
+    },
+    wakeTime: {
+      on: {
+        NEXT: { guard: 'hasWakeTarget', actions: 'mergeAndSavePayload', target: 'firstFifteen' },
+        BACK: { target: 'bedTime' },
       },
     },
 
-    agencyStructure: {
+    // ── Scenarios (derive archetype) ────────────────────────────────────────
+    firstFifteen: {
       on: {
-        NEXT: {
-          guard: 'hasAgencyStructure',
-          actions: 'mergeAndSavePayload',
-          target: 'pressureResponse',
-        },
-        BACK: { target: 'sleepWindow' },
+        NEXT: { guard: 'hasFirstFifteen', actions: 'mergeAndSavePayload', target: 'workspaceShape' },
+        BACK: { target: 'wakeTime' },
+      },
+    },
+    workspaceShape: {
+      on: {
+        NEXT: { guard: 'hasWorkspaceShape', actions: 'mergeAndSavePayload', target: 'complimentResponse' },
+        BACK: { target: 'firstFifteen' },
+      },
+    },
+    complimentResponse: {
+      on: {
+        NEXT: { guard: 'hasComplimentResponse', actions: 'mergeAndSavePayload', target: 'disruptionResponse' },
+        BACK: { target: 'workspaceShape' },
+      },
+    },
+    disruptionResponse: {
+      on: {
+        NEXT: { guard: 'hasDisruptionResponse', actions: 'mergeAndSavePayload', target: 'highStakes' },
+        BACK: { target: 'complimentResponse' },
+      },
+    },
+    highStakes: {
+      on: {
+        NEXT: { guard: 'hasHighStakes', actions: 'mergeAndSavePayload', target: 'aheadOfSchedule' },
+        BACK: { target: 'disruptionResponse' },
+      },
+    },
+    aheadOfSchedule: {
+      on: {
+        NEXT: { guard: 'hasAheadAction', actions: 'mergeAndSavePayload', target: 'theWeight' },
+        BACK: { target: 'highStakes' },
       },
     },
 
-    pressureResponse: {
-      on: {
-        NEXT: {
-          guard: 'hasPressureResponse',
-          actions: 'mergeAndSavePayload',
-          target: 'complexity',
-        },
-        BACK: { target: 'agencyStructure' },
-      },
-    },
-
-    complexity: {
-      on: {
-        NEXT: {
-          guard: 'hasComplexity',
-          actions: 'mergeAndSavePayload',
-          target: 'sensoryRegulation',
-        },
-        BACK: { target: 'pressureResponse' },
-      },
-    },
-
-    sensoryRegulation: {
-      on: {
-        NEXT: {
-          guard: 'hasSensoryRegulation',
-          actions: 'mergeAndSavePayload',
-          target: 'theWeight',
-        },
-        BACK: { target: 'complexity' },
-      },
-    },
-
+    // ── Weight + direction ──────────────────────────────────────────────────
     theWeight: {
-      // No guard on NEXT — theWeight text is optional. UI sends payload
-      // with { theWeight: string } if text was entered, or no payload.
-      // SKIP sends null explicitly.
       on: {
-        NEXT: {
-          actions: 'mergeAndSavePayload',
-          target: 'seasonalFocus',
-        },
-        SKIP: {
-          actions: 'skipTheWeightAndSave',
-          target: 'seasonalFocus',
-        },
-        BACK: { target: 'sensoryRegulation' },
+        NEXT: { actions: 'mergeAndSavePayload', target: 'weightUrgency' },
+        SKIP: { actions: 'skipTheWeightAndSave', target: 'weightUrgency' },
+        BACK: { target: 'aheadOfSchedule' },
       },
     },
-
-    seasonalFocus: {
+    weightUrgency: {
       on: {
-        NEXT: {
-          guard: 'hasSeasonalFocus',
-          actions: 'mergeAndSavePayload',
-          target: 'archetypeReveal',
-        },
+        NEXT: { guard: 'hasWeightUrgency', actions: 'mergeAndSavePayload', target: 'goals90Days' },
         BACK: { target: 'theWeight' },
       },
     },
+    goals90Days: {
+      on: {
+        NEXT: { guard: 'hasGoals90Days', actions: 'mergeAndSavePayload', target: 'desiredFeeling' },
+        BACK: { target: 'weightUrgency' },
+      },
+    },
+    desiredFeeling: {
+      on: {
+        NEXT: { guard: 'hasDesiredFeeling', actions: 'mergeAndSavePayload', target: 'dreamMorningRoutine' },
+        BACK: { target: 'goals90Days' },
+      },
+    },
+    dreamMorningRoutine: {
+      on: {
+        NEXT: { guard: 'hasDreamMorningRoutine', actions: 'mergeAndSavePayload', target: 'availableTime' },
+        BACK: { target: 'desiredFeeling' },
+      },
+    },
 
-    // ── Result screens ─────────────────────────────────────────────────────
+    // ── Existing morning ────────────────────────────────────────────────────
+    availableTime: {
+      on: {
+        NEXT: { guard: 'hasAvailableTime', actions: 'mergeAndSavePayload', target: 'existingRoutine' },
+        BACK: { target: 'dreamMorningRoutine' },
+      },
+    },
+    existingRoutine: {
+      on: {
+        NEXT: { guard: 'hasExistingRoutine', actions: 'mergeAndSavePayload', target: 'hardestMoment' },
+        BACK: { target: 'availableTime' },
+      },
+    },
+    hardestMoment: {
+      on: {
+        NEXT: { guard: 'hasHardestMoment', actions: 'mergeAndSavePayload', target: 'archetypeReveal' },
+        BACK: { target: 'existingRoutine' },
+      },
+    },
 
+    // ── Result screens ──────────────────────────────────────────────────────
     archetypeReveal: {
-      /**
-       * On entry: compute archetype from the two primary signals and write
-       * the draft to MMKV. This is the point of no return for data collection.
-       * The user sees their archetype name, tagline, and translation here.
-       */
       entry: 'computeAndSaveArchetype',
-      on: {
-        NEXT: { target: 'authGate' },
-      },
+      on: { NEXT: { target: 'authGate' } },
     },
-
     authGate: {
-      /**
-       * The app presents Firebase auth (Email / Google / Apple).
-       * AUTH_COMPLETE fires when the auth provider returns a uid.
-       * AUTH_FAILED fires on provider error — user stays on authGate.
-       */
       on: {
-        AUTH_COMPLETE: {
-          actions: 'saveOnboardingComplete',
-          target: 'complete',
-        },
-        AUTH_FAILED: {
-          actions: 'recordAuthError',
-          // No target — machine stays in authGate so the user can retry.
-        },
-        NEXT: {
-          // Retry after clearing error (e.g. user taps "Try again").
-          actions: 'clearAuthError',
-        },
+        AUTH_COMPLETE: { actions: 'saveOnboardingComplete', target: 'complete' },
+        AUTH_FAILED: { actions: 'recordAuthError' },
+        NEXT: { actions: 'clearAuthError' },
       },
     },
-
-    complete: {
-      type: 'final',
-    },
+    complete: { type: 'final' },
   },
 });
-
-// ─── Snapshot type ─────────────────────────────────────────────────────────────
-// Exported for use in OnboardingFlow when restoring machine state after purge.
 
 export type OnboardingSnapshot = SnapshotFrom<typeof onboardingMachine>;

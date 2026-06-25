@@ -6,7 +6,7 @@
  *
  * Flow:
  *   1. InterpretationService.interpret() — RawCheckIn → DailyContext + OperatingState (on-device)
- *   2. Build MemorySummary request payload from MemoryRepository
+ *   2. Build compact agent request payload on-device
  *   3. Attempt AI plan generation via POST /api/generate-protocol
  *      - Zod-validated request — no raw user text ever sent
  *      - On success: validate response → stamp uid → write to PlanRepository
@@ -15,14 +15,14 @@
  *   5. Write plan to PlanRepository
  *   6. Return OperatingPlan to caller
  *
+ * v1/TestFlight note: MemorySummary serialization is retained for the future
+ * API contract, but callers pass null and no operating-mode distribution is
+ * recorded in the v1 runtime path.
+ *
  * Privacy contract (enforced at step 3):
- *   - Only sends: archetype, operatingMode, pulseState, capacity,
- *     availableWindow, complexityTolerance, needsRationale, guidanceStyle,
- *     sensoryStyle, overwhelmStyle, seasonalFocus, hasTimeSpecificWeight,
- *     weightCategory, memorySummary (categorized labels only), wakeTarget,
- *     preferredDuration, archetypeTranslation
+ *   - Only sends compact enum/number fields shaped by buildAgentInputPayload()
  *   - Never sends: mood text, updatedWeight text, reflection notes,
- *     any user-authored text
+ *     onboarding raw text, or any user-authored text
  *
  * Architecture constraints:
  *   - No React imports. No UI imports.
@@ -31,9 +31,19 @@
  */
 
 import { interpret } from '../domain/InterpretationService';
-import { generatePlan, type PlanGenerationInput } from './PlanGenerationService';
-import { recordSession } from './MetricsEngine';
+import { AgentInputSchema } from '../agent/AgentInputSchema';
+import {
+  buildAgentInputPayload,
+  generatePlan,
+  type PlanGenerationInput,
+} from './PlanGenerationService';
 import { planRepository } from '../repositories/PlanRepository';
+import { recordSession } from './MetricsEngine';
+import {
+  getLatestProtocolGenerationDiagnostic,
+  recordProtocolGenerationDiagnostic,
+} from '../services/ProtocolGenerationDiagnostics';
+import { localAnalyticsService } from '../services/LocalAnalyticsService';
 import { OperatingPlanSchema } from '../storage/validators';
 import { todayKey } from '../storage/keys';
 import type {
@@ -62,36 +72,15 @@ function getApiBase(): string {
   if (process.env.EXPO_PUBLIC_API_BASE_URL) {
     return process.env.EXPO_PUBLIC_API_BASE_URL;
   }
-  // Default for local dev (Expo Router default port)
+  // Default for local dev (Expo Router default port).
   return 'http://localhost:8081';
 }
 
-// ─── MemorySummary serializer ─────────────────────────────────────────────────
-// Transforms a MemorySummary into the shape the API route expects.
-// Only sends category labels — never verbatim user text.
-
-function serializeMemorySummary(memory: MemorySummary | null): object | null {
-  if (!memory) return null;
-
-  return {
-    stabilizers:           memory.stabilizers,
-    derailers:             memory.derailers,
-    tractionBuilders:      memory.tractionBuilders,
-    reliableFirstMoves:    memory.reliableFirstMoves,
-    highAccuracyPatterns:  memory.highAccuracyPatterns  ?? [],
-    lowAccuracyPatterns:   memory.lowAccuracyPatterns   ?? [],
-    averageFollowThrough:  memory.averageFollowThrough  ?? 0,
-    averageExecutionDepth: memory.averageExecutionDepth ?? 0,
-  };
+function aiProtocolsEnabled(): boolean {
+  return process.env.EXPO_PUBLIC_ENABLE_AI_PROTOCOLS === 'true';
 }
 
 // ─── AI plan generation ───────────────────────────────────────────────────────
-
-// Derive guidanceStyle from pressureResponse.
-// 'Push' users respond well to directive framing; 'Pull' users to invitational.
-function deriveGuidanceStyle(pressureResponse: OnboardingProfile['pressureResponse']): 'directive' | 'invitational' {
-  return pressureResponse === 'Push' ? 'directive' : 'invitational';
-}
 
 async function generatePlanViaAI(
   profile: OnboardingProfile,
@@ -100,25 +89,17 @@ async function generatePlanViaAI(
   memory: MemorySummary | null,
   uid: string,
 ): Promise<OperatingPlan | null> {
-  const requestBody = {
-    archetype:            profile.archetype,
-    operatingMode:        state.mode,
-    pulseState:           state.pulseState,
-    capacity:             state.capacity,
-    availableWindow:      state.availableWindow,
-    complexityTolerance:  profile.complexityTolerance,
-    needsRationale:       profile.needsRationale ?? true,
-    guidanceStyle:        deriveGuidanceStyle(profile.pressureResponse),
-    sensoryStyle:         profile.sensoryStyle,
-    overwhelmStyle:       profile.overwhelmStyle,
-    seasonalFocus:        profile.seasonalFocus,
-    hasTimeSpecificWeight: context.flags.includes('HAS_TIME_SPECIFIC_WEIGHT'),
-    weightCategory:       context.weightCategory !== 'NONE' ? context.weightCategory : null,
-    memorySummary:        serializeMemorySummary(memory),
-    wakeTarget:           profile.wakeTarget ?? '07:00',
-    preferredDuration:    profile.preferredDuration,
-    archetypeTranslation: profile.archetypeTranslation ?? '',
-  };
+  if (!aiProtocolsEnabled()) {
+    recordProtocolGenerationDiagnostic({
+      source: 'rule-based',
+      reason: 'ai-protocols-disabled',
+    });
+    return null;
+  }
+
+  const requestBody = AgentInputSchema.parse(
+    buildAgentInputPayload(profile, context, state, memory),
+  );
 
   let response: Response;
   try {
@@ -127,7 +108,12 @@ async function generatePlanViaAI(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(requestBody),
     });
-  } catch {
+  } catch (err) {
+    recordProtocolGenerationDiagnostic({
+      source: 'rule-based',
+      reason: 'network-error-reaching-ai-route',
+      details: err instanceof Error ? err.message : String(err),
+    });
     if (__DEV__) {
       console.warn('[Rise] PersonalizationEngine: network error reaching AI route — using fallback');
     }
@@ -135,8 +121,25 @@ async function generatePlanViaAI(
   }
 
   if (!response.ok) {
+    let details: unknown = null;
+    try {
+      details = await response.json();
+    } catch {
+      details = null;
+    }
+
+    recordProtocolGenerationDiagnostic({
+      source: 'rule-based',
+      reason: 'ai-route-non-ok',
+      status: response.status,
+      details,
+    });
+
     if (__DEV__) {
-      console.warn(`[Rise] PersonalizationEngine: AI route returned ${response.status} — using fallback`);
+      console.warn(
+        `[Rise] PersonalizationEngine: AI route returned ${response.status} — using fallback`,
+        details,
+      );
     }
     return null;
   }
@@ -145,6 +148,10 @@ async function generatePlanViaAI(
   try {
     json = await response.json();
   } catch {
+    recordProtocolGenerationDiagnostic({
+      source: 'rule-based',
+      reason: 'ai-route-invalid-json',
+    });
     if (__DEV__) {
       console.warn('[Rise] PersonalizationEngine: AI route response was not valid JSON — using fallback');
     }
@@ -154,21 +161,38 @@ async function generatePlanViaAI(
   // Extract plan from { plan: ... } envelope
   const envelope = json as { plan?: unknown };
   if (!envelope?.plan) {
+    recordProtocolGenerationDiagnostic({
+      source: 'rule-based',
+      reason: 'ai-route-missing-plan',
+    });
     if (__DEV__) {
       console.warn('[Rise] PersonalizationEngine: AI route response missing plan field — using fallback');
     }
     return null;
   }
 
+  const planCandidate = envelope.plan && typeof envelope.plan === 'object'
+    ? { ...envelope.plan }
+    : envelope.plan;
+  if (planCandidate && typeof planCandidate === 'object') {
+    delete (planCandidate as { uid?: unknown }).uid;
+  }
+
   // Validate and stamp uid (device owns uid — never trusted from server)
-  const validated = OperatingPlanSchema.omit({ uid: true }).safeParse(envelope.plan);
+  const validated = OperatingPlanSchema.omit({ uid: true }).safeParse(planCandidate);
   if (!validated.success) {
+    recordProtocolGenerationDiagnostic({
+      source: 'rule-based',
+      reason: 'ai-plan-schema-validation-failed',
+      details: validated.error.flatten(),
+    });
     if (__DEV__) {
       console.warn('[Rise] PersonalizationEngine: AI plan failed schema validation — using fallback:', validated.error.flatten());
     }
     return null;
   }
 
+  recordProtocolGenerationDiagnostic({ source: 'ai' });
   return { ...validated.data, uid };
 }
 
@@ -206,11 +230,17 @@ export async function generateMorningPlan(
     source = 'rule-based';
     const fallbackInput: PlanGenerationInput = { context, state, profile, memorySummary: memory };
     plan = generatePlan(fallbackInput);
+    recordProtocolGenerationDiagnostic({
+      source: 'rule-based',
+      reason: 'local-fallback-generated',
+      details: getLatestProtocolGenerationDiagnostic(),
+    });
 
     if (__DEV__) {
       console.log('[Rise] PersonalizationEngine: using rule-based fallback plan');
     }
   } else {
+    recordProtocolGenerationDiagnostic({ source: 'ai' });
     if (__DEV__) {
       console.log('[Rise] PersonalizationEngine: AI plan generated successfully');
     }
@@ -218,6 +248,13 @@ export async function generateMorningPlan(
 
   // Step 4 — persist to MMKV
   planRepository.savePlan(plan);
+  localAnalyticsService.record('plan_generated', {
+    source,
+    operatingMode: plan.operatingMode,
+    blockCount: plan.mainSequence.length,
+  });
+
+  // Step 5 — record the operating mode for on-device metrics (post-write)
   recordSession(state.mode);
 
   return { plan, context, state, source };

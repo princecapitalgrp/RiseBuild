@@ -29,12 +29,14 @@ import { profileRepository } from '../../repositories/ProfileRepository';
 import { notificationService } from '../../services/NotificationService';
 import { erasureService } from '../../services/ErasureService';
 import Constants from 'expo-constants';
+import { PRIVACY_POLICY_URL } from '../../constants/urls';
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 
 interface SettingsScreenProps {
   onSignOut: () => void;
   onDeleteAccount: () => void;
+  onFeedback: () => void;
 }
 
 // ─── Section header ───────────────────────────────────────────────────────────
@@ -58,12 +60,28 @@ function SettingsRow({
   right?: React.ReactNode;
   disabled?: boolean;
 }) {
+  if (!onPress) {
+    return (
+      <View
+        style={[styles.row, disabled && styles.rowDisabled]}
+        accessible={!right}
+        accessibilityRole="text"
+      >
+        <Text style={[styles.rowLabel, destructive && styles.rowLabelDestructive]}>
+          {label}
+        </Text>
+        {right && <View style={styles.rowRight}>{right}</View>}
+      </View>
+    );
+  }
+
   return (
     <TouchableOpacity
       style={[styles.row, disabled && styles.rowDisabled]}
       onPress={onPress}
-      disabled={disabled || !onPress}
-      activeOpacity={onPress ? 0.7 : 1}
+      disabled={disabled}
+      activeOpacity={0.7}
+      accessibilityRole="button"
     >
       <Text style={[styles.rowLabel, destructive && styles.rowLabelDestructive]}>
         {label}
@@ -103,7 +121,7 @@ function PrivacyExplanation() {
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
-export function SettingsScreen({ onSignOut, onDeleteAccount }: SettingsScreenProps) {
+export function SettingsScreen({ onSignOut, onDeleteAccount, onFeedback }: SettingsScreenProps) {
   const profile    = profileRepository.getOnboardingProfile();
   const userProfile = profileRepository.getUserProfile();
 
@@ -155,7 +173,7 @@ export function SettingsScreen({ onSignOut, onDeleteAccount }: SettingsScreenPro
   }, [onDeleteAccount]);
 
   const handlePrivacyPolicy = useCallback(() => {
-    Linking.openURL('https://risebysolis.com/privacy').catch(() => {
+    Linking.openURL(PRIVACY_POLICY_URL).catch(() => {
       if (__DEV__) console.warn('[Rise] SettingsScreen: could not open privacy policy URL');
     });
   }, []);
@@ -169,11 +187,29 @@ export function SettingsScreen({ onSignOut, onDeleteAccount }: SettingsScreenPro
         setNotifEnabled(false);
         return;
       }
-      if (profile?.wakeTarget) {
-        await notificationService.scheduleMorningNotification(profile.wakeTarget);
+      if (!profile?.wakeTarget) {
+        setNotifEnabled(false);
+        return;
       }
-    } else {
+
+      const scheduled = await notificationService.scheduleMorningNotification(profile.wakeTarget);
+      if (!scheduled) {
+        setNotifEnabled(false);
+        return;
+      }
+
+      if (__DEV__) {
+        const ids = await notificationService.getScheduledNotificationIdsForDebug();
+        console.log('[Rise] Scheduled notification ids:', ids);
+      }
+      return;
+    }
+
+    try {
       await notificationService.cancelAll();
+      setNotifEnabled(false);
+    } catch {
+      setNotifEnabled(notificationService.getStoredPermissionState());
     }
   }, [profile]);
 
@@ -222,6 +258,10 @@ export function SettingsScreen({ onSignOut, onDeleteAccount }: SettingsScreenPro
           onPress={handlePrivacyPolicy}
         />
         <PrivacyExplanation />
+        <SettingsRow
+          label="Send feedback"
+          onPress={onFeedback}
+        />
       </View>
 
       {/* 4. Notifications */}

@@ -126,6 +126,73 @@ export type WeightCategory =
   | 'NONE'
   | 'UNKNOWN';
 
+export type WeightDomain =
+  | 'work'
+  | 'money'
+  | 'school'
+  | 'home'
+  | 'documents'
+  | 'body'
+  | 'relationships'
+  | 'other';
+
+export type WeightHorizon = 'imminent' | 'near' | 'seasonal' | 'ongoing';
+export type WeightValence = 'aspirational' | 'dread' | 'mixed' | 'neutral';
+export type LoadShape = 'narrow' | 'moderate' | 'broad';
+export type DesiredStateCategory =
+  | 'REGULATION'
+  | 'CLARITY'
+  | 'MOMENTUM'
+  | 'SOVEREIGNTY'
+  | 'TRANSFORMATION';
+
+// ─── Onboarding v2 — form-aligned multiple-choice answers ───────────────────────
+// Source of truth: the recruitment Google Form. Raw answers are stored (device-only)
+// so scoring stays re-tunable. The archetype 2×2 is DERIVED from the six scenario
+// answers (Q4–Q9) via src/domain/onboardingDerivation.ts — each answer maps to one
+// archetype; Q6 is weighted on the agency axis, Q8 on the pressure axis.
+
+/** Q1 — when the user naturally feels tired at night. Metadata only (not classificatory). */
+export type TiredTime = 'before_10pm' | '10pm_midnight' | 'midnight_2am' | 'after_2am';
+
+/** Q4 — most true in the first 15 minutes after waking. Scenario → archetype tally. */
+export type FirstFifteen = 'jumps_ahead' | 'needs_clear' | 'steady' | 'slow_heavy';
+
+/** Q5 — what the workspace looks like at 10am. Scenario → archetype tally. */
+export type WorkspaceShape = 'safe_mode' | 'too_many_tabs' | 'finish_then_next' | 'buzz_refresh';
+
+/** Q6 — first thought on a specific compliment. Scenario → archetype tally (WEIGHTED, agency axis). */
+export type ComplimentResponse = 'as_planned' | 'glad_noticed' | 'know_better' | 'got_lucky';
+
+/** Q7 — internal response to a disruptive calendar invite. Scenario → archetype tally. */
+export type DisruptionResponse = 'protect' | 'find_later' | 'wake_earlier' | 'worth_it';
+
+/** Q8 — 30 min before high-stakes, only 70% ready. Scenario → archetype tally (WEIGHTED, pressure axis). */
+export type HighStakesResponse = 'cram' | 'step_away' | 'reorganize' | 'distract';
+
+/** Q9 — finishing three things ahead of schedule. Scenario → archetype tally. */
+export type AheadAction = 'pull_forward' | 'longer_break' | 'redo' | 'check_phone';
+
+/** Q11 — urgency/horizon of the named weight. Feeds gap-score input, not the archetype tally. */
+export type WeightUrgency = '48h_actionable' | 'unresolvable' | 'small_avoided' | 'big_untouched';
+
+/** Q15 — available morning time before first commitment. Caps plan block time. */
+export type AvailableMorningTime = 'under_30' | '30_60' | '60_90' | 'over_90';
+
+export interface WeightItem {
+  domain: WeightDomain;
+  horizon: WeightHorizon;
+  valence: WeightValence;
+}
+
+export interface WeightProfile {
+  domains: WeightDomain[];          // deduped list of all domains present
+  domainCount: number;              // derived: domains.length
+  primary: WeightItem;              // the most time-pressing item
+  heaviest: WeightItem;             // the highest-drag item (may equal primary)
+  loadShape: LoadShape;             // derived from domainCount
+}
+
 export type BlockType = 'ground' | 'ignite' | 'cognition' | 'reset' | 'anchor';
 
 export type ConfidenceNote = 'high' | 'medium' | 'low';
@@ -284,6 +351,12 @@ export interface PlanRationale {
   operatingMode: OperatingMode;
 }
 
+// Written at session close, read at next session open.
+export interface ForwardReference {
+  closingSeed: string;              // forward-looking line planted at session N close
+  plantedAtSession: number;
+}
+
 export interface OperatingPlan {
   schemaVersion: string;
   promptVersion: string;
@@ -305,6 +378,7 @@ export interface OperatingPlan {
   internalArchetype: Archetype;
   operatingMode: OperatingMode;
   source: PlanSource;
+  forwardReference: ForwardReference | null;
   generatedAt: string;               // ISO 8601
 }
 
@@ -481,7 +555,7 @@ export interface MemorySummary {
  * Field-level storage classification: domain/storage-classification.md
  */
 export interface OnboardingProfile {
-  schemaVersion: string;
+  schemaVersion: '2.0';
   uid: string;
   createdAt: string;                 // ISO 8601
   updatedAt: string;                 // ISO 8601
@@ -510,10 +584,34 @@ export interface OnboardingProfile {
   sensoryStyle: SensoryStyle;
 
   // Background weight — device-only, raw user text
-  theWeight: string | null;
+  theWeight: string;
+  weightProfile: WeightProfile | null;
 
   // Season context — backup-eligible
   seasonalFocus: SeasonalFocus;
+
+  // Expanded onboarding context — device-only
+  naturalTiredTime: TiredTime | null;    // Q1 — natural tired-time bucket; metadata only
+  bedTime: string | null;                // HH:MM
+  postWorkWorkoutMinutes: number | null;
+  hardestMorningMoment: string | null;   // raw user text — device-only
+  sleepMinimumHours: number | null;
+  existingRoutine: string | null;        // raw user text — device-only
+  desiredState: DesiredStateCategory | null;
+
+  // Onboarding v2 — form-aligned raw answers (device-only). The archetype 2×2 is
+  // DERIVED from the six scenario answers (Q4–Q9) via src/domain/onboardingDerivation.ts.
+  firstFifteen: FirstFifteen | null;                 // Q4 — scenario
+  workspaceShape: WorkspaceShape | null;             // Q5 — scenario
+  complimentResponse: ComplimentResponse | null;     // Q6 — scenario (weighted, agency)
+  disruptionResponse: DisruptionResponse | null;     // Q7 — scenario
+  highStakesResponse: HighStakesResponse | null;     // Q8 — scenario (weighted, pressure)
+  aheadAction: AheadAction | null;                   // Q9 — scenario
+  weightUrgency: WeightUrgency | null;               // Q11 — urgency/horizon of the weight
+  goals90Days: string | null;                        // Q12 — raw text, descriptive context
+  desiredMorningFeelingText: string | null;          // Q13 — raw text; desiredState derived from this
+  dreamMorningRoutine: string | null;                // Q14 — raw text
+  availableMorningTime: AvailableMorningTime | null; // Q15 — caps preferredDuration
 
   // Derived post-onboarding via session observation — device-only
   wakeState?: WakeState;             // absent until populated after three sessions

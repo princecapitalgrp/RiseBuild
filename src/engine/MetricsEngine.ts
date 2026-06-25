@@ -9,6 +9,7 @@ import type { OperatingMode } from '../../domain/types';
 import { encryptedStorage } from '../storage/mmkv';
 import { METRICS_MODE_LOG } from '../storage/keys';
 import { MetricsModeLogSchema, validateAndParse } from '../storage/validators';
+import { executionRepository } from '../repositories/ExecutionRepository';
 
 export type ModeShift = 'IMPROVING' | 'STABLE' | 'DECLINING' | 'INSUFFICIENT_DATA';
 
@@ -82,6 +83,14 @@ export function recordSession(mode: OperatingMode): void {
   writeModeLog(nextLog);
 }
 
+/**
+ * Returns the full mode log in recorded order (oldest → newest).
+ * Empty array if the key does not exist or parsing/validation fails.
+ */
+export function getModeHistory(): OperatingMode[] {
+  return readModeLog();
+}
+
 export function getDistribution(): Record<OperatingMode, number> {
   const distribution = emptyDistribution();
 
@@ -90,6 +99,13 @@ export function getDistribution(): Record<OperatingMode, number> {
   }
 
   return distribution;
+}
+
+export function getCompletedSessionCount(days: number): number {
+  return executionRepository
+    .getExecutionHistory(days)
+    .filter(record => record.sessionCompleted === true)
+    .length;
 }
 
 export function getModeShift(): ModeShift {

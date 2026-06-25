@@ -30,17 +30,13 @@ import {
 } from 'react-native';
 import { PaletteC } from '../../design/tokens';
 import { sessionRepository } from '../../repositories/SessionRepository';
+import { PRIVACY_POLICY_URL } from '../../constants/urls';
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 
 interface ConsentScreenProps {
   onAgree: () => void;
 }
-
-// ─── Privacy policy URL ───────────────────────────────────────────────────────
-// Placeholder — will be live before TestFlight submission.
-
-const PRIVACY_POLICY_URL = 'https://risebysolis.com/privacy';
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
@@ -78,7 +74,7 @@ export function ConsentScreen({ onAgree }: ConsentScreenProps) {
         </Text>
 
         <Text style={styles.body}>
-          Who we are: [your name/entity], contactable at [email].
+          Who we are: Rise by Solis, contactable at privacy@risebysolis.com.
         </Text>
 
         <Text style={styles.body}>

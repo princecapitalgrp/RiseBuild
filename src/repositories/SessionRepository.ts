@@ -27,9 +27,12 @@ import {
   SESSION_WAKE_STATE_INFERRED,
   SUBSCRIPTION_FIRST_SESSION_DATE,
   SUBSCRIPTION_GRACE_USED,
+  todayKey,
 } from '../storage/keys';
 import { wakeStateSchema } from '../storage/validators';
 import { profileRepository } from './ProfileRepository';
+import { memoryRepository } from './MemoryRepository';
+import { planRepository } from './PlanRepository';
 import type { OnboardingProfile, WakeState } from '../../domain/types';
 
 // ─── Repository ───────────────────────────────────────────────────────────────
@@ -189,6 +192,23 @@ class SessionRepository {
 
     // Guard against clock skew producing negative values
     return Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
+  }
+
+  getSessionCount(): number {
+    return memoryRepository.getMemorySummary()?.recentSessionCount ?? 0;
+  }
+
+  getReliableFirstMoves(): string[] {
+    return memoryRepository.getMemorySummary()?.reliableFirstMoves ?? [];
+  }
+
+  getPriorFirstBlockLabel(): string | null {
+    const today = todayKey();
+    const priorPlan = planRepository
+      .getPlanHistory(14)
+      .find(plan => plan.date !== today);
+
+    return priorPlan?.mainSequence[0]?.title ?? null;
   }
 
   /**

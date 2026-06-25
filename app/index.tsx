@@ -5,6 +5,8 @@ import { PaletteC } from '@/design/tokens';
 import { FontSize, FontWeight, LetterSpacing } from '@/design/typography';
 import { sessionRepository } from '@/repositories/SessionRepository';
 import { profileRepository } from '@/repositories/ProfileRepository';
+import { useStorageBoot } from '@/context/StorageBootContext';
+import { useAuth } from '@/context/AuthContext';
 
 /**
  * Root index — session detection gate.
@@ -19,20 +21,33 @@ import { profileRepository } from '@/repositories/ProfileRepository';
  */
 export default function RootIndex() {
   const router = useRouter();
+  const boot = useStorageBoot();
+  const { uid, isLoading: isAuthLoading } = useAuth();
 
   useEffect(() => {
+    if (boot.status !== 'ready' || isAuthLoading) return;
+
     // All reads are synchronous MMKV — no async needed
     const userProfile = profileRepository.getUserProfile();
 
     if (userProfile?.onboardingCompleted === true) {
-      router.replace('/(app)/(tabs)/today' as never);
+      router.replace(uid ? '/(app)/(tabs)/today' : '/(auth)' as never);
       return;
     }
 
     // Pending onboarding (or fresh start) — go to onboarding
     // OnboardingFlow will restore mid-progress state if a draft exists
     router.replace('/onboarding');
-  }, [router]);
+  }, [boot.status, isAuthLoading, router, uid]);
+
+  if (boot.status === 'error') {
+    return (
+      <View style={styles.container}>
+        <Text style={styles.errorTitle}>Rise can’t start securely</Text>
+        <Text style={styles.errorBody}>{boot.message}</Text>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -81,5 +96,17 @@ const styles = StyleSheet.create({
     color: PaletteC.dustyMocha,
     letterSpacing: LetterSpacing.wider,
     textTransform: 'uppercase',
+  },
+  errorTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: PaletteC.softCream,
+    textAlign: 'center',
+    marginBottom: 12,
+  },
+  errorBody: {
+    fontSize: 14,
+    color: PaletteC.dawnGold,
+    textAlign: 'center',
   },
 });

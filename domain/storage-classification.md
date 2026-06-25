@@ -143,6 +143,8 @@ This is the authoritative source for where data lives, how sensitive it is, and 
 | `internalArchetype` | Archetype | backup-eligible | No | Deterministic computation from onboarding |
 | `operatingMode` | OperatingMode | device-only | No | Sensitive mode classification |
 | `source` | PlanSource | backup-eligible | No | 'ai' or 'rule-based' — triggers FallbackBadge |
+| `forwardReference.closingSeed` | string | **device-only** | No | Generated forward-looking line for the next session; kept local unless confirmed non-identifying |
+| `forwardReference.plantedAtSession` | number | device-only | No | Local session counter for continuity callback |
 | `generatedAt` | string | backup-eligible | No | Timestamp |
 
 ---
@@ -292,8 +294,27 @@ FitScore is not persisted. Computed on demand by FitEvaluator from OperatingPlan
 | `needsRationale` | boolean | backup-eligible | No | Controls rationale visibility — not sensitive |
 | `overwhelmStyle` | OverwhelmStyle | **device-only** | **Yes** | How the user responds to overwhelm — sensitive trait |
 | `sensoryStyle` | SensoryStyle | **device-only** | **Yes** | Morning sensory preference — sensitive trait |
-| `theWeight` | string \| null | **device-only** | **Yes** | **Raw user text — the named weight. See theWeight operational rules below.** |
+| `theWeight` | string | **device-only** | **Yes** | **Raw user text — the named weight. See theWeight operational rules below. Never transmitted.** |
+| `weightProfile` | WeightProfile \| null | aggregate-syncable | No | Derived on-device structured enums/counts. The only weight-related data eligible to send to the agent. |
 | `seasonalFocus` | SeasonalFocus | backup-eligible | No | Season of life context — enum, no personal content. Safe for AI server. |
+| `naturalTiredTime` | string \| null | **device-only** | **Yes** | Personal energy rhythm timing |
+| `bedTime` | string \| null | **device-only** | **Yes** | Sleep timing |
+| `postWorkWorkoutMinutes` | number \| null | **device-only** | **Yes** | Personal routine/load context |
+| `hardestMorningMoment` | string \| null | **device-only** | **Yes** | Raw user text about morning friction |
+| `sleepMinimumHours` | number \| null | **device-only** | **Yes** | Sleep need |
+| `existingRoutine` | string \| null | **device-only** | **Yes** | Raw user text about current routine |
+| `desiredState` | DesiredStateCategory \| null | **device-only** | **Yes** | Personal desired state category |
+| `firstFifteen` | FirstFifteen \| null | **device-only** | No | Q4 scenario — feeds archetype tally |
+| `workspaceShape` | WorkspaceShape \| null | **device-only** | No | Q5 scenario — feeds archetype tally |
+| `complimentResponse` | ComplimentResponse \| null | **device-only** | No | Q6 scenario — archetype tally (weighted, agency axis) |
+| `disruptionResponse` | DisruptionResponse \| null | **device-only** | No | Q7 scenario — feeds archetype tally |
+| `highStakesResponse` | HighStakesResponse \| null | **device-only** | No | Q8 scenario — archetype tally (weighted, pressure axis) |
+| `aheadAction` | AheadAction \| null | **device-only** | No | Q9 scenario — feeds archetype tally |
+| `weightUrgency` | WeightUrgency \| null | **device-only** | No | Q11 — urgency/horizon of the weight; gap-score input |
+| `goals90Days` | string \| null | **device-only** | **Yes** | Q12 — raw user text, descriptive context |
+| `desiredMorningFeelingText` | string \| null | **device-only** | **Yes** | Q13 — raw user text; `desiredState` (DesiredCategory) derived on-device from this |
+| `dreamMorningRoutine` | string \| null | **device-only** | **Yes** | Q14 — raw user text, same protection as `theWeight` |
+| `availableMorningTime` | AvailableMorningTime \| null | backup-eligible | No | Q15 — bucket; caps `preferredDuration`, no personal content |
 | `wakeState` | WakeState? | **device-only** | **Yes** | Derived post-onboarding via session observation — sensitive behavioral inference. Absent until populated after three sessions. |
 
 **What the AI server receives from OnboardingProfile** (via `GeneratePlanRequest`):
@@ -301,7 +322,9 @@ FitScore is not persisted. Computed on demand by FitEvaluator from OperatingPlan
 - `seasonalFocus` — enum, no personal content
 - `preferredDuration`, `wakeTarget` — structural preferences
 
-**Never sent to AI:** `theWeight`, `overwhelmStyle`, `sensoryStyle`, `wakeState`, `uid`, `agencyStructure`, `pressureResponse`, `movementBaseline`
+**Eligible for future agent payload:** `weightProfile` — structured enum/count profile only; never the raw text.
+
+**Never sent to AI:** `theWeight`, `hardestMorningMoment`, `existingRoutine`, `overwhelmStyle`, `sensoryStyle`, `wakeState`, `uid`, `agencyStructure`, `pressureResponse`, `movementBaseline`, `forwardReference.closingSeed`, `dreamMorningRoutine`, `goals90Days`, `desiredMorningFeelingText`, `weightUrgency`, `firstFifteen`, `workspaceShape`, `aheadAction`, `complimentResponse`, `disruptionResponse`, `highStakesResponse` (the v2 raw answers stay on-device; only the **derived** `archetype`/`seasonalFocus`/`desiredState` reach the server)
 
 ### theWeight — Operational Protection Rules
 
@@ -310,7 +333,7 @@ FitScore is not persisted. Computed on demand by FitEvaluator from OperatingPlan
 1. **Never transmitted.** Not in GeneratePlanRequest, not in any analytics payload, not in any error report, not in any crash log.
 2. **Never logged.** No `console.log`, no debug output, no Sentry/Crashlytics payload may include this field or the contents of `profile:onboarding`.
 3. **Never displayed verbatim by the system.** The app may acknowledge its presence (e.g. "We noted what you're carrying") but never echoes it back in system-generated text, notifications, or plan content.
-4. **Processed into `weightCategory` only.** `InterpretationService` reads `theWeight` to produce a `WeightCategory` enum value. Only the enum value enters the AI layer — not the text.
+4. **Processed into `weightProfile` only.** An on-device classifier reads `theWeight` to produce structured enum/count data. Only `weightProfile` is eligible for the agent — never the raw text.
 5. **Deleted with the user.** On account deletion, MMKV is wiped. `theWeight` is gone before any other cleanup step.
 6. **Never migrated without explicit consent.** If a future feature proposes syncing `profile:onboarding`, `theWeight` must be excluded by field-level exclusion — not reliance on a blanket "no personal data" policy.
 
@@ -456,6 +479,8 @@ All `device-only`. No exceptions. Never transmitted, never logged, never echoed 
 | `updatedWeight` | RawCheckIn | `checkin:{date}` | Free text — the named weight mid-session update |
 | `morning_intention` | ExecutionRecord | `execution:{date}` | Free text, optional — stated intention before execution |
 | `theWeight` | OnboardingProfile | `profile:onboarding` | Free text — see theWeight operational protection rules |
+| `hardestMorningMoment` | OnboardingProfile | `profile:onboarding` | Free text — hardest morning friction point |
+| `existingRoutine` | OnboardingProfile | `profile:onboarding` | Free text — current morning routine |
 | `text` | Onboarding Draft | `onboarding_draft_theWeight` | Draft only — migrated or discarded |
 | `helpedMost` | Reflection | `reflection:{date}` | Free text, optional |
 | `gotInWay` | Reflection | `reflection:{date}` | Free text, optional |

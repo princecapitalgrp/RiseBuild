@@ -1,30 +1,19 @@
 /**
  * src/components/onboarding/OnboardingFlow.tsx
  *
- * Root coordinator for the onboarding experience. Mounts inside
- * app/onboarding/index.tsx.
+ * Root coordinator for the onboarding experience (v2 — 17 questions, form order).
+ * Mounts inside app/onboarding/index.tsx.
  *
- * Responsibilities:
- *   - Detects and restores a mid-onboarding draft after app purge
- *   - Manages the XState onboarding machine lifecycle
- *   - Persists step index to MMKV on every state transition
- *   - Routes to the correct step component based on machine state
- *   - Notifies parent when onboarding is complete (via onComplete prop)
+ * - Detects/restores a mid-onboarding draft after app purge (synchronous fast-forward)
+ * - Manages the XState machine, persists step index to MMKV on every transition
+ * - Routes to the correct step by machine state; notifies parent on completion
  *
- * State restoration strategy (after purge on same device):
- *   1. Read savedDraft and savedStepIndex from SessionRepository
- *   2. Create a temporary actor with savedDraft as input
- *   3. Fast-forward actor synchronously to savedStepIndex via synthetic events
- *   4. Capture snapshot, stop temp actor, pass snapshot to useMachine
- *   All of the above happens in useMemo — zero flash, no intermediate renders.
- *
- * Step rendering: each step is rendered conditionally from `stateValue`.
- * As step components are built (FILES 3–9), their inline stubs below are
- * replaced with the imported component. The props interface stays constant.
+ * Most steps render through two generics: ScenarioStep (multiple choice) and TextStep
+ * (free text, with the keyboard-dismiss fix). BedTime/WakeTime are dedicated time inputs.
  */
 
 import React, { useEffect, useMemo } from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { useMachine } from '@xstate/react';
 import { createActor } from 'xstate';
 
@@ -34,13 +23,12 @@ import {
   type OnboardingMachineContext,
   type OnboardingMachineEvent,
 } from '../../machines/onboardingMachine';
-import { SleepWindowStep } from './steps/SleepWindowStep';
-import { AgencyStructureStep } from './steps/AgencyStructureStep';
-import { PressureResponseStep } from './steps/PressureResponseStep';
-import { ComplexityStep } from './steps/ComplexityStep';
-import { SensoryRegulationStep } from './steps/SensoryRegulationStep';
-import { TheWeightStep } from './steps/TheWeightStep';
-import { SeasonalFocusStep } from './steps/SeasonalFocusStep';
+import { ScenarioStep } from './steps/ScenarioStep';
+import { SCENARIO_CONFIGS } from './steps/scenarioConfigs';
+import { TextStep } from './steps/TextStep';
+import { TEXT_CONFIGS } from './steps/textConfigs';
+import { BedTimeStep } from './steps/BedTimeStep';
+import { WakeTimeStep } from './steps/WakeTimeStep';
 import { ArchetypeRevealScreen } from '../../screens/onboarding/ArchetypeRevealScreen';
 import { AuthGateScreen } from '../../screens/onboarding/AuthGateScreen';
 import { sessionRepository } from '../../repositories/SessionRepository';
@@ -48,7 +36,6 @@ import type { OnboardingProfile } from '../../../domain/types';
 import { PaletteB } from '../../design/tokens';
 
 // ─── Step component props interface ───────────────────────────────────────────
-// Shared by every question-step component. TheWeightStep extends with onSkip.
 
 export interface StepProps {
   context: OnboardingMachineContext;
@@ -56,39 +43,36 @@ export interface StepProps {
   onBack: () => void;
 }
 
-export interface TheWeightStepProps extends StepProps {
-  onSkip: () => void;
-}
-
 // ─── Fast-forward transition map ──────────────────────────────────────────────
-// Index i = the event to send to advance FROM step[i] TO step[i+1].
-// Used during state restoration to replay completed steps synchronously.
+// Index i = the event to advance FROM step[i] TO step[i+1]. Order MUST match
+// ONBOARDING_STEP_INDEX in onboardingMachine.ts.
 
 type ForwardEvent = OnboardingMachineEvent & { type: 'NEXT' | 'SKIP' };
 
 const STEP_TRANSITIONS: ReadonlyArray<(ctx: Partial<OnboardingProfile>) => ForwardEvent> = [
-  // [0] sleepWindow → agencyStructure
-  (ctx) => ({ type: 'NEXT', payload: { wakeTarget: ctx.wakeTarget, preferredDuration: ctx.preferredDuration } }),
-  // [1] agencyStructure → pressureResponse
-  (ctx) => ({ type: 'NEXT', payload: { agencyStructure: ctx.agencyStructure } }),
-  // [2] pressureResponse → complexity
-  (ctx) => ({ type: 'NEXT', payload: { pressureResponse: ctx.pressureResponse } }),
-  // [3] complexity → sensoryRegulation
-  (ctx) => ({ type: 'NEXT', payload: { complexityTolerance: ctx.complexityTolerance, needsRationale: ctx.needsRationale } }),
-  // [4] sensoryRegulation → theWeight
-  (ctx) => ({ type: 'NEXT', payload: { sensoryStyle: ctx.sensoryStyle, overwhelmStyle: ctx.overwhelmStyle } }),
-  // [5] theWeight → seasonalFocus  (SKIP if theWeight was explicitly null)
-  (ctx) => ctx.theWeight === null
+  (ctx) => ({ type: 'NEXT', payload: { naturalTiredTime: ctx.naturalTiredTime } }),         // 0 naturalTiredTime → bedTime
+  (ctx) => ({ type: 'NEXT', payload: { bedTime: ctx.bedTime ?? null } }),                    // 1 bedTime → wakeTime
+  (ctx) => ({ type: 'NEXT', payload: { wakeTarget: ctx.wakeTarget } }),                      // 2 wakeTime → firstFifteen
+  (ctx) => ({ type: 'NEXT', payload: { firstFifteen: ctx.firstFifteen } }),                  // 3
+  (ctx) => ({ type: 'NEXT', payload: { workspaceShape: ctx.workspaceShape } }),              // 4
+  (ctx) => ({ type: 'NEXT', payload: { complimentResponse: ctx.complimentResponse } }),      // 5
+  (ctx) => ({ type: 'NEXT', payload: { disruptionResponse: ctx.disruptionResponse } }),      // 6
+  (ctx) => ({ type: 'NEXT', payload: { highStakesResponse: ctx.highStakesResponse } }),      // 7
+  (ctx) => ({ type: 'NEXT', payload: { aheadAction: ctx.aheadAction } }),                    // 8 aheadOfSchedule → theWeight
+  (ctx) => ctx.theWeight === undefined || ctx.theWeight === ''                               // 9 theWeight → weightUrgency
     ? { type: 'SKIP' }
     : { type: 'NEXT', payload: { theWeight: ctx.theWeight } },
-  // [6] seasonalFocus → archetypeReveal
-  (ctx) => ({ type: 'NEXT', payload: { seasonalFocus: ctx.seasonalFocus, movementBaseline: ctx.movementBaseline } }),
-  // [7] archetypeReveal → authGate
-  (_ctx) => ({ type: 'NEXT', payload: {} }),
+  (ctx) => ({ type: 'NEXT', payload: { weightUrgency: ctx.weightUrgency } }),                // 10
+  (ctx) => ({ type: 'NEXT', payload: { goals90Days: ctx.goals90Days ?? null } }),            // 11
+  (ctx) => ({ type: 'NEXT', payload: { desiredMorningFeelingText: ctx.desiredMorningFeelingText ?? null } }), // 12
+  (ctx) => ({ type: 'NEXT', payload: { dreamMorningRoutine: ctx.dreamMorningRoutine ?? null } }), // 13
+  (ctx) => ({ type: 'NEXT', payload: { availableMorningTime: ctx.availableMorningTime } }),  // 14 availableTime → existingRoutine
+  (ctx) => ({ type: 'NEXT', payload: { existingRoutine: ctx.existingRoutine ?? null } }),    // 15
+  (ctx) => ({ type: 'NEXT', payload: { hardestMorningMoment: ctx.hardestMorningMoment ?? null } }), // 16 hardestMoment → archetypeReveal
+  (_ctx) => ({ type: 'NEXT', payload: {} }),                                                 // 17 archetypeReveal → authGate
 ];
 
-// ─── Simple progress bar ───────────────────────────────────────────────────────
-// Inline — will be extracted to src/components/shared/ProgressBar.tsx in Phase 4 polish.
+// ─── Progress bar ───────────────────────────────────────────────────────────────
 
 function ProgressBar({ current, total }: { current: number; total: number }) {
   const pct = Math.min(1, Math.max(0, current / total));
@@ -108,9 +92,7 @@ const progressStyles = StyleSheet.create({
     marginHorizontal: 24,
     marginTop: 12,
   },
-  fill: {
-    backgroundColor: PaletteB.dawnGold,
-  },
+  fill: { backgroundColor: PaletteB.dawnGold },
 });
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -120,10 +102,6 @@ interface OnboardingFlowProps {
 }
 
 export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
-
-  // ── State restoration ────────────────────────────────────────────────────
-  // Runs synchronously before the first render via useMemo.
-  // If no draft exists, restoredSnapshot is undefined and the machine starts fresh.
 
   const { restoredSnapshot, initialInput } = useMemo(() => {
     const hasPending = sessionRepository.hasPendingOnboarding();
@@ -138,7 +116,6 @@ export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       return { restoredSnapshot: undefined, initialInput: savedDraft };
     }
 
-    // Fast-forward a temporary actor to the saved step.
     const tempActor = createActor(onboardingMachine, { input: savedDraft });
     tempActor.start();
 
@@ -153,16 +130,10 @@ export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     return { restoredSnapshot: snapshot, initialInput: savedDraft };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps — intentionally mount-only
 
-  // ── Machine ──────────────────────────────────────────────────────────────
-
-  // When snapshot is provided, XState restores from it and ignores input.
-  // But @xstate/react requires input in the options type, so we always pass it.
   const [state, send] = useMachine(onboardingMachine, {
     input: initialInput,
     ...(restoredSnapshot ? { snapshot: restoredSnapshot } : {}),
   });
-
-  // ── Persist step index on state change ───────────────────────────────────
 
   useEffect(() => {
     const stateName = typeof state.value === 'string' ? state.value : String(state.value);
@@ -172,19 +143,14 @@ export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     }
   }, [state.value]);
 
-  // ── Complete callback ────────────────────────────────────────────────────
-
   useEffect(() => {
     if (state.matches('complete')) {
       onComplete?.();
     }
   }, [state, onComplete]);
 
-  // ── Routing ──────────────────────────────────────────────────────────────
-
   const stateValue = typeof state.value === 'string' ? state.value : '';
 
-  // ArchetypeReveal — no progress bar, full-screen dark surface
   if (stateValue === 'archetypeReveal') {
     return (
       <ArchetypeRevealScreen
@@ -194,7 +160,6 @@ export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     );
   }
 
-  // AuthGate — no progress bar, full-screen
   if (stateValue === 'authGate') {
     return (
       <AuthGateScreen
@@ -206,13 +171,11 @@ export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     );
   }
 
-  // Complete — navigation handled by useEffect above
   if (stateValue === 'complete') {
     return null;
   }
 
-  // Question steps — shown with progress bar
-  const TOTAL_QUESTION_STEPS = 7;
+  const TOTAL_QUESTION_STEPS = 17;
   const currentStepIndex = ONBOARDING_STEP_INDEX[stateValue] ?? 0;
 
   const stepProps: StepProps = {
@@ -221,137 +184,29 @@ export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     onBack: () => send({ type: 'BACK' }),
   };
 
+  const scenarioConfig = SCENARIO_CONFIGS[stateValue];
+  const textConfig = TEXT_CONFIGS[stateValue];
+
   return (
     <View style={styles.root}>
       <ProgressBar current={currentStepIndex + 1} total={TOTAL_QUESTION_STEPS} />
       <View style={styles.stepContainer}>
-        {stateValue === 'sleepWindow' && <SleepWindowStep {...stepProps} />}
-        {stateValue === 'agencyStructure' && <AgencyStructureStep {...stepProps} />}
-        {stateValue === 'pressureResponse' && <PressureResponseStep {...stepProps} />}
-        {stateValue === 'complexity' && <ComplexityStep {...stepProps} />}
-        {stateValue === 'sensoryRegulation' && <SensoryRegulationStep {...stepProps} />}
-        {stateValue === 'theWeight' && (
-          <TheWeightStep
+        {stateValue === 'bedTime' && <BedTimeStep {...stepProps} />}
+        {stateValue === 'wakeTime' && <WakeTimeStep {...stepProps} />}
+        {scenarioConfig && <ScenarioStep {...stepProps} config={scenarioConfig} />}
+        {textConfig && (
+          <TextStep
             {...stepProps}
-            onSkip={() => send({ type: 'SKIP' })}
+            config={textConfig}
+            onSkip={stateValue === 'theWeight' ? () => send({ type: 'SKIP' }) : undefined}
           />
         )}
-        {stateValue === 'seasonalFocus' && <SeasonalFocusStep {...stepProps} />}
       </View>
     </View>
   );
 }
 
-// ─── Placeholders ──────────────────────────────────────────────────────────────
-// Replaced one-by-one as FILES 3–11 are built.
-// Each placeholder receives the correct props so TypeScript validates the interface.
-
-function StepPlaceholder({ label, onNext, onBack }: StepProps & { label: string }) {
-  return (
-    <View style={placeholderStyles.container}>
-      <Text style={placeholderStyles.label}>{label}</Text>
-      <Text style={placeholderStyles.action} onPress={onBack}>← Back</Text>
-      <Text style={placeholderStyles.action} onPress={() => onNext({})}>Next →</Text>
-    </View>
-  );
-}
-
-function SleepWindowPlaceholder(props: StepProps) {
-  return <StepPlaceholder {...props} label="Sleep Window" />;
-}
-function AgencyStructurePlaceholder(props: StepProps) {
-  return <StepPlaceholder {...props} label="Agency Structure" />;
-}
-function PressureResponsePlaceholder(props: StepProps) {
-  return <StepPlaceholder {...props} label="Pressure Response" />;
-}
-function ComplexityPlaceholder(props: StepProps) {
-  return <StepPlaceholder {...props} label="Complexity" />;
-}
-function SensoryRegulationPlaceholder(props: StepProps) {
-  return <StepPlaceholder {...props} label="Sensory Regulation" />;
-}
-function TheWeightPlaceholder(props: TheWeightStepProps) {
-  return (
-    <View style={placeholderStyles.container}>
-      <Text style={placeholderStyles.label}>The Weight</Text>
-      <Text style={placeholderStyles.action} onPress={props.onBack}>← Back</Text>
-      <Text style={placeholderStyles.action} onPress={props.onSkip}>Skip</Text>
-      <Text style={placeholderStyles.action} onPress={() => props.onNext({})}>Next →</Text>
-    </View>
-  );
-}
-function SeasonalFocusPlaceholder(props: StepProps) {
-  return <StepPlaceholder {...props} label="Seasonal Focus" />;
-}
-
-interface ArchetypeRevealPlaceholderProps {
-  context: OnboardingMachineContext;
-  onContinue: () => void;
-}
-function ArchetypeRevealPlaceholder({ context, onContinue }: ArchetypeRevealPlaceholderProps) {
-  return (
-    <View style={placeholderStyles.container}>
-      <Text style={placeholderStyles.label}>Archetype Reveal</Text>
-      <Text style={placeholderStyles.label}>{context.archetype ?? '—'}</Text>
-      <Text style={placeholderStyles.action} onPress={onContinue}>Continue →</Text>
-    </View>
-  );
-}
-
-interface AuthGatePlaceholderProps {
-  context: OnboardingMachineContext;
-  authError?: string;
-  onAuthComplete: (uid: string) => void;
-  onAuthFailed: (error: string) => void;
-}
-function AuthGatePlaceholder({ authError, onAuthComplete }: AuthGatePlaceholderProps) {
-  return (
-    <View style={placeholderStyles.container}>
-      <Text style={placeholderStyles.label}>Auth Gate</Text>
-      {authError ? <Text style={placeholderStyles.error}>{authError}</Text> : null}
-      <Text
-        style={placeholderStyles.action}
-        onPress={() => onAuthComplete('stub-uid-replace-with-firebase')}
-      >
-        Sign in (stub)
-      </Text>
-    </View>
-  );
-}
-
-// ─── Styles ───────────────────────────────────────────────────────────────────
-
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: PaletteB.warmCream,
-  },
-  stepContainer: {
-    flex: 1,
-  },
-});
-
-const placeholderStyles = StyleSheet.create({
-  container: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 16,
-    paddingHorizontal: 24,
-  },
-  label: {
-    fontSize: 20,
-    fontWeight: '600',
-    color: PaletteB.deepBrown,
-  },
-  action: {
-    fontSize: 16,
-    color: PaletteB.dawnGold,
-    paddingVertical: 8,
-  },
-  error: {
-    fontSize: 14,
-    color: '#C0392B',
-  },
+  root: { flex: 1, backgroundColor: PaletteB.warmCream },
+  stepContainer: { flex: 1 },
 });

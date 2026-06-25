@@ -23,6 +23,7 @@ import {
   todayKey,
 } from '../storage/keys';
 import { OperatingPlanSchema, validateAndParse } from '../storage/validators';
+import { z } from 'zod';
 import type { OperatingPlan } from '../../domain/types';
 
 // TTL: 1 year in milliseconds
@@ -118,6 +119,23 @@ class PlanRepository {
     return this.getPlan(todayKey());
   }
 
+  /**
+   * DEV-ONLY. Deletes today's plan record and PLAN_LATEST so a fresh plan
+   * can be regenerated for the same day. Used for Step 7 of
+   * MANUAL-TEST-CHECKLIST.md (running RECOVERY vs STEADY_EXECUTION back to back).
+   *
+   * No-op in production builds — guarded by __DEV__ so it cannot run in release.
+   */
+  clearTodayPlan(): void {
+    if (!__DEV__) return;
+
+    const historyKey = dateKey(PLAN_HISTORY_PREFIX, todayKey());
+    encryptedStorage.delete(historyKey);
+    encryptedStorage.delete(PLAN_LATEST);
+
+    console.log(`[Rise] PlanRepository.clearTodayPlan: deleted "${historyKey}" and "${PLAN_LATEST}" (DEV only)`);
+  }
+
   // ── Private helpers ─────────────────────────────────────────────────────────
 
   private _readAndValidate(key: string): OperatingPlan | null {
@@ -134,7 +152,7 @@ class PlanRepository {
       return null;
     }
 
-    return validateAndParse(OperatingPlanSchema, parsed, key);
+    return validateAndParse(OperatingPlanSchema as z.ZodType<OperatingPlan>, parsed, key);
   }
 }
 

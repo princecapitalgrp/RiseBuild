@@ -29,7 +29,7 @@ export default function PlanRoute() {
   })();
 
   const handleSessionComplete = useCallback((_tracker: ExecutionTracker) => {
-    router.replace('/(app)/(tabs)/today' as never);
+    router.replace('/(app)/reflection' as never);
   }, [router]);
 
   const handleAbandon = useCallback(() => {

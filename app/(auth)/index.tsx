@@ -1,17 +1,30 @@
+import { useState } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
+import { useRouter } from 'expo-router';
+import { AuthGateScreen } from '@/screens/onboarding/AuthGateScreen';
+import { profileRepository } from '@/repositories/ProfileRepository';
 import { PaletteC } from '@/design/tokens';
-import { FontSize, FontWeight } from '@/design/typography';
 
-/**
- * Auth gate — stub.
- * Phase 4: Replace with Email + Google + Apple Sign In.
- * Reads PendingOnboardingSession from MMKV to pre-load archetype display.
- */
 export default function AuthIndex() {
+  const router = useRouter();
+  const [authError, setAuthError] = useState<string | undefined>();
+  const onboardingProfile = profileRepository.getOnboardingProfile();
+
+  if (!onboardingProfile) {
+    return (
+      <View style={styles.container}>
+        <Text style={styles.label}>Onboarding profile missing</Text>
+      </View>
+    );
+  }
+
   return (
-    <View style={styles.container}>
-      <Text style={styles.label}>Auth Gate — Phase 4</Text>
-    </View>
+    <AuthGateScreen
+      context={onboardingProfile}
+      authError={authError}
+      onAuthComplete={() => router.replace('/(app)/(tabs)/today' as never)}
+      onAuthFailed={setAuthError}
+    />
   );
 }
 
@@ -21,12 +34,11 @@ const styles = StyleSheet.create({
     backgroundColor: PaletteC.deepCharcoal,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 24,
   },
   label: {
-    fontSize: FontSize.sm,
-    fontWeight: FontWeight.medium,
-    color: PaletteC.dustyMocha,
-    letterSpacing: 1,
-    textTransform: 'uppercase',
+    color: PaletteC.softCream,
+    fontSize: 16,
+    textAlign: 'center',
   },
 });

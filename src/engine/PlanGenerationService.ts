@@ -35,6 +35,10 @@ import type {
   PlanSource,
   PlanStep,
 } from '../../domain/types';
+import type {
+  AgentInputPayload,
+  AgentMemorySummaryPayload,
+} from '../agent/AgentInputSchema';
 import { todayKey } from '../storage/keys';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -44,6 +48,116 @@ export interface PlanGenerationInput {
   state: OperatingState;
   profile: OnboardingProfile;
   memorySummary: MemorySummary | null;
+}
+
+const MAX_AGENT_FIELD_LENGTH = 40;
+
+function compactAgentString(value: string): string {
+  return value.slice(0, MAX_AGENT_FIELD_LENGTH);
+}
+
+function compactAgentStringArray(values: string[] | undefined): string[] {
+  return (values ?? []).map(compactAgentString);
+}
+
+function mapStoredAnswer<T extends string>(
+  value: unknown,
+  mapping: Record<string, T>,
+): T | null {
+  if (typeof value !== 'string') return null;
+  return mapping[value] ?? null;
+}
+
+function serializeMemorySummaryForAgent(memory: MemorySummary | null): AgentMemorySummaryPayload | null {
+  if (!memory) return null;
+
+  return {
+    stabilizers: compactAgentStringArray(memory.stabilizers),
+    derailers: compactAgentStringArray(memory.derailers),
+    traction_builders: compactAgentStringArray(memory.tractionBuilders),
+    reliable_first_moves: compactAgentStringArray(memory.reliableFirstMoves),
+    high_accuracy_patterns: compactAgentStringArray(memory.highAccuracyPatterns),
+    low_accuracy_patterns: compactAgentStringArray(memory.lowAccuracyPatterns),
+    average_follow_through: memory.averageFollowThrough ?? 0,
+    average_execution_depth: memory.averageExecutionDepth ?? 0,
+  };
+}
+
+function deriveGuidanceStyle(pressureResponse: OnboardingProfile['pressureResponse']): 'directive' | 'invitational' {
+  return pressureResponse === 'Push' ? 'directive' : 'invitational';
+}
+
+export function buildAgentInputPayload(
+  profile: OnboardingProfile,
+  context: DailyContext,
+  state: OperatingState,
+  memorySummary: MemorySummary | null,
+): AgentInputPayload {
+  return {
+    archetype: profile.archetype,
+    operating_mode: state.mode,
+    pulse_state: state.pulseState,
+    capacity: state.capacity,
+    available_window: state.availableWindow,
+    complexity_tolerance: profile.complexityTolerance,
+    needs_rationale: profile.needsRationale ?? true,
+    guidance_style: deriveGuidanceStyle(profile.pressureResponse),
+    seasonal_focus: profile.seasonalFocus,
+    has_time_specific_weight: context.flags.includes('HAS_TIME_SPECIFIC_WEIGHT'),
+    weight_category: context.weightCategory !== 'NONE' ? context.weightCategory : null,
+    memory_summary: serializeMemorySummaryForAgent(memorySummary),
+    wake_target: profile.wakeTarget ?? '07:00',
+    preferred_duration: profile.preferredDuration,
+    q3_first_15min: mapStoredAnswer(profile.firstFifteen, {
+      orient: 'jumps_ahead',
+      ease: 'slow_heavy',
+      jumps_ahead: 'jumps_ahead',
+      needs_clear: 'needs_clear',
+      steady: 'steady',
+      slow_heavy: 'slow_heavy',
+    }),
+    q4_workspace_10am: mapStoredAnswer(profile.workspaceShape, {
+      designed: 'safe_mode',
+      emergent: 'too_many_tabs',
+      safe_mode: 'safe_mode',
+      too_many_tabs: 'too_many_tabs',
+      finish_then_next: 'finish_then_next',
+      buzz_refresh: 'buzz_refresh',
+    }),
+    q5_compliment_response: mapStoredAnswer(profile.complimentResponse, {
+      hold: 'as_planned',
+      deflect: 'got_lucky',
+      as_planned: 'as_planned',
+      glad_noticed: 'glad_noticed',
+      know_better: 'know_better',
+      got_lucky: 'got_lucky',
+    }),
+    q6_disruption_response: mapStoredAnswer(profile.disruptionResponse, {
+      regrip: 'protect',
+      pullback: 'find_later',
+      protect: 'protect',
+      find_later: 'find_later',
+      wake_earlier: 'wake_earlier',
+      worth_it: 'worth_it',
+    }),
+    q7_high_stakes_response: mapStoredAnswer(profile.highStakesResponse, {
+      tighten: 'cram',
+      distance: 'distract',
+      cram: 'cram',
+      step_away: 'step_away',
+      reorganize: 'reorganize',
+      distract: 'distract',
+    }),
+    q8_ahead_action: mapStoredAnswer(profile.aheadAction, {
+      build: 'pull_forward',
+      soften: 'longer_break',
+      pull_forward: 'pull_forward',
+      longer_break: 'longer_break',
+      redo: 'redo',
+      check_phone: 'check_phone',
+    }),
+    desired_state: profile.desiredState ?? null,
+  };
 }
 
 /**
@@ -428,6 +542,10 @@ function todayISO(): string {
   return new Date().toISOString().split('T')[0] ?? todayKey();
 }
 
+function humanizeMemoryLabel(label: string): string {
+  return label.replace(/_/g, ' ');
+}
+
 // ─── Rationale builder ────────────────────────────────────────────────────────
 
 const MODE_UNCERTAINTY: Record<OperatingMode, string> = {
@@ -446,7 +564,8 @@ const MODE_UNCERTAINTY: Record<OperatingMode, string> = {
 function buildRationale(
   context: DailyContext,
   state: OperatingState,
-  profile: OnboardingProfile
+  profile: OnboardingProfile,
+  memorySummary: MemorySummary | null,
 ): PlanRationale {
   const energyLabel = context.physiologicalState.energy.toLowerCase();
   const stressLabel = context.physiologicalState.stress.toLowerCase();
@@ -463,11 +582,24 @@ function buildRationale(
   if (context.flags.includes('POOR_SLEEP')) {
     noticed.push('Sleep quality was below your usual baseline — plan calibrated accordingly.');
   }
+  if (memorySummary && memorySummary.recentSessionCount > 0) {
+    const reliableMove = memorySummary.reliableFirstMoves.at(-1);
+    const stabilizer = memorySummary.stabilizers.at(-1);
+
+    if (reliableMove) {
+      noticed.push(`Recent sessions suggest ${humanizeMemoryLabel(reliableMove)} is a reliable first move for you.`);
+    } else if (stabilizer) {
+      noticed.push(`Recent sessions suggest ${humanizeMemoryLabel(stabilizer)} helps steady your morning.`);
+    }
+  }
 
   const planLogic = `Operating mode: ${state.mode}. Your ${energyLabel} energy and ${stressLabel} stress directed a ${modeLabel} sequence. The first block is ${state.firstBlockOverride ?? 'guided by your archetype'}.`;
 
   const protecting = `Your ${profile.seasonalFocus} season — protecting the conditions that make this period productive.`;
-  const creating = `Traction toward your ${profile.seasonalFocus} direction — each session builds the pattern.`;
+  const tractionBuilder = memorySummary?.tractionBuilders.at(-1);
+  const creating = tractionBuilder
+    ? `Traction toward your ${profile.seasonalFocus} direction — building from ${humanizeMemoryLabel(tractionBuilder)}, which has shown up as useful before.`
+    : `Traction toward your ${profile.seasonalFocus} direction — each session builds the pattern.`;
 
   const uncertainty: string[] = [
     MODE_UNCERTAINTY[state.mode],
@@ -487,7 +619,7 @@ function buildRationale(
 // ─── Main export ──────────────────────────────────────────────────────────────
 
 export function generatePlan(input: PlanGenerationInput): OperatingPlan {
-  const { context, state, profile } = input;
+  const { context, state, profile, memorySummary } = input;
   const archetype = profile.archetype;
   const mode = state.mode;
   const modeCategory = MODE_CATEGORY[mode];
@@ -569,7 +701,7 @@ export function generatePlan(input: PlanGenerationInput): OperatingPlan {
     },
   ];
 
-  const rationale = buildRationale(context, state, profile);
+  const rationale = buildRationale(context, state, profile, memorySummary);
 
   const planId = `${today}:morning`;
   const source: PlanSource = 'rule-based';
@@ -607,6 +739,7 @@ export function generatePlan(input: PlanGenerationInput): OperatingPlan {
     internalArchetype: archetype,
     operatingMode: mode,
     source,
+    forwardReference: null,
     generatedAt: now,
   };
 }

@@ -68,7 +68,7 @@ function makeProfile(
   season: SeasonalFocus,
 ): OnboardingProfile {
   return {
-    schemaVersion: '1.0',
+    schemaVersion: '2.0',
     uid: `test-${archetype.toLowerCase()}`,
     createdAt: '2025-01-01T00:00:00Z',
     updatedAt: '2025-01-01T00:00:00Z',
@@ -85,8 +85,27 @@ function makeProfile(
     needsRationale: true,
     overwhelmStyle: 'reduction',
     sensoryStyle: 'quiet',
-    theWeight: null,
+    theWeight: '',
+    weightProfile: null,
     seasonalFocus: season,
+    naturalTiredTime: null,
+    bedTime: null,
+    postWorkWorkoutMinutes: null,
+    hardestMorningMoment: null,
+    sleepMinimumHours: null,
+    existingRoutine: null,
+    desiredState: null,
+    firstFifteen: null,
+    workspaceShape: null,
+    aheadAction: null,
+    complimentResponse: null,
+    disruptionResponse: null,
+    highStakesResponse: null,
+    weightUrgency: null,
+    goals90Days: null,
+    desiredMorningFeelingText: null,
+    dreamMorningRoutine: null,
+    availableMorningTime: null,
   };
 }
 

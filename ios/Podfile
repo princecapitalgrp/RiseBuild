@@ -13,11 +13,11 @@ install! 'cocoapods',
 
 prepare_react_native_project!
 
-target 'risebysolis' do
+target 'RisebySolis' do
   use_expo_modules!
 
   if ENV['EXPO_USE_COMMUNITY_AUTOLINKING'] == '1'
-    config_command = ['node', '-e', "process.argv=['', '', 'config'];require('@react-native-community/cli').run()"]
+    config_command = ['node', '-e', "process.argv=['', '', 'config'];require('@react-native-community/cli').run()"];
   else
     config_command = [
       'node',
@@ -33,19 +33,23 @@ target 'risebysolis' do
 
   config = use_native_modules!(config_command)
 
-  # Required for Firebase Swift pods that depend on ObjC modules without module maps
-  pod 'GoogleUtilities', :modular_headers => true
-  pod 'RecaptchaInterop', :modular_headers => true
-  pod 'FirebaseAppCheckInterop', :modular_headers => true
-  pod 'FirebaseAuthInterop', :modular_headers => true
-
   use_frameworks! :linkage => podfile_properties['ios.useFrameworks'].to_sym if podfile_properties['ios.useFrameworks']
   use_frameworks! :linkage => ENV['USE_FRAMEWORKS'].to_sym if ENV['USE_FRAMEWORKS']
+
+  # react-native-firebase: the Swift `FirebaseAuth` pod requires these transitive
+  # dependencies to expose module maps when integrated as static libraries.
+  # Scoped per-dependency (instead of a global `use_modular_headers!`) to keep the
+  # blast radius minimal and leave the rest of the Pods setup unchanged.
+  pod 'GoogleUtilities', :modular_headers => true
+  pod 'FirebaseAuthInterop', :modular_headers => true
+  pod 'FirebaseAppCheckInterop', :modular_headers => true
+  pod 'RecaptchaInterop', :modular_headers => true
 
   use_react_native!(
     :path => config[:reactNativePath],
     :hermes_enabled => podfile_properties['expo.jsEngine'] == nil || podfile_properties['expo.jsEngine'] == 'hermes',
     :new_arch_enabled => podfile_properties['newArchEnabled'] == 'true',
+    # An absolute path to your application root.
     :app_path => "#{Pod::Config.instance.installation_root}/..",
     :privacy_file_aggregation_enabled => podfile_properties['apple.privacyManifestAggregationEnabled'] != 'false',
   )
@@ -58,31 +62,67 @@ target 'risebysolis' do
       :ccache_enabled => podfile_properties['apple.ccacheEnabled'] == 'true',
     )
 
+    installer.pods_project.targets.each do |target|
+      if target.name == 'RNFBAuth'
+        target.build_configurations.each do |config|
+          config.build_settings['HEADER_SEARCH_PATHS'] = [
+            '$(inherited)',
+            '"$(PODS_CONFIGURATION_BUILD_DIR)"',
+            '"$(PODS_CONFIGURATION_BUILD_DIR)/FirebaseAuth/Swift Compatibility Header"',
+          ]
+        end
+      end
+    end
+
+    # fmt 11.0.2 marks basic_format_string's constructor `consteval`. Apple Clang
+    # in Xcode 26 rejects fmt's own FMT_STRING() uses ("call to consteval function
+    # ... is not a constant expression") when fmt builds as C++20 — which RN 0.76
+    # forces on all pods, so a per-target c++17 override does not stick. Strip the
+    # `consteval` qualifier. Re-applied on every pod install (base.h is regenerated).
+    fmt_base = File.join(installer.sandbox.root, 'fmt', 'include', 'fmt', 'base.h')
+    if File.exist?(fmt_base)
+      src = File.read(fmt_base)
+      patched = src.sub("#  define FMT_CONSTEVAL consteval",
+                        "#  define FMT_CONSTEVAL  // RISE: disabled for Apple Clang / Xcode 26")
+      if patched != src
+        File.chmod(0o644, fmt_base)
+        File.write(fmt_base, patched)
+      end
+    end
+
+    firebase_header = File.join(installer.sandbox.root, 'Firebase/CoreOnly/Sources/Firebase.h')
+    if File.exist?(firebase_header)
+      firebase_header_contents = File.read(firebase_header)
+      firebase_auth_block = <<~'FIREBASE_AUTH_BLOCK'.rstrip
+        #if __has_include(<FirebaseAuth/FirebaseAuth.h>)
+          #import <FirebaseAuth/FirebaseAuth.h>
+          #import <FirebaseAuthInterop/FIRAuthInterop.h>
+          #if __has_include("FirebaseAuth-Swift.h")
+            #import "FirebaseAuth-Swift.h"
+          #elif __has_feature(modules)
+            @import FirebaseAuth.Swift;
+          #endif
+        #endif
+      FIREBASE_AUTH_BLOCK
+
+      guarded_firebase_header_contents = firebase_header_contents.sub(
+        /  #if __has_include\(<FirebaseAuth\/FirebaseAuth\.h>\).*?  #if __has_include\(<FirebaseCrashlytics\/FirebaseCrashlytics\.h>\)/m,
+        "#{firebase_auth_block}\n\n  #if __has_include(<FirebaseCrashlytics/FirebaseCrashlytics.h>)",
+      )
+      if guarded_firebase_header_contents != firebase_header_contents
+        File.chmod(0o644, firebase_header)
+        File.write(firebase_header, guarded_firebase_header_contents)
+      end
+    end
+
+    # This is necessary for Xcode 14, because it signs resource bundles by default
+    # when building for devices.
     installer.target_installation_results.pod_target_installation_results
       .each do |pod_name, target_installation_result|
       target_installation_result.resource_bundle_targets.each do |resource_bundle_target|
         resource_bundle_target.build_configurations.each do |config|
           config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
         end
-      end
-    end
-
-    # Workaround: fmt 11.x consteval is broken on Apple Clang 21+ (Xcode 26 beta).
-    # The fmt headers overwrite FMT_USE_CONSTEVAL, so compile fmt itself as C++17.
-    installer.pods_project.targets.each do |target|
-      if target.name == 'fmt'
-        target.build_configurations.each do |config|
-          config.build_settings['CLANG_CXX_LANGUAGE_STANDARD'] = 'c++17'
-        end
-      end
-    end
-
-    # Force Swift 5 language mode for all pods.
-    # Xcode 26 defaults to Swift 6 strict concurrency which breaks pod sources
-    # written against Swift 5 (FirebaseAuth, GoogleSignIn, RevenueCat, etc.).
-    installer.pods_project.targets.each do |target|
-      target.build_configurations.each do |config|
-        config.build_settings['SWIFT_VERSION'] = '5.0'
       end
     end
   end

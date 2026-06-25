@@ -45,6 +45,13 @@ const movementBaselineSchema = z.enum(['regular', 'occasional', 'rare']);
 const complexityToleranceSchema = z.enum(['layered', 'simple']);
 const overwhelmStyleSchema = z.enum(['reduction', 'familiarity', 'connection']);
 const sensoryStyleSchema = z.enum(['quiet', 'ambient', 'variable']);
+const desiredStateCategorySchema = z.enum([
+  'REGULATION',
+  'CLARITY',
+  'MOMENTUM',
+  'SOVEREIGNTY',
+  'TRANSFORMATION',
+]);
 export const wakeStateSchema = z.enum(['fast', 'slow', 'variable']);
 export const MetricsModeLogSchema = z.array(operatingModeSchema);
 const commitmentTypeSchema = z.enum([
@@ -67,6 +74,19 @@ const weightCategorySchema = z.enum([
   'NONE',
   'UNKNOWN',
 ]);
+export const WeightDomainSchema = z.enum([
+  'work',
+  'money',
+  'school',
+  'home',
+  'documents',
+  'body',
+  'relationships',
+  'other',
+]);
+export const WeightHorizonSchema = z.enum(['imminent', 'near', 'seasonal', 'ongoing']);
+export const WeightValenceSchema = z.enum(['aspirational', 'dread', 'mixed', 'neutral']);
+export const LoadShapeSchema = z.enum(['narrow', 'moderate', 'broad']);
 const blockTypeSchema = z.enum(['ground', 'ignite', 'cognition', 'reset', 'anchor']);
 const confidenceNoteSchema = z.enum(['high', 'medium', 'low']);
 const followedSequenceSchema = z.enum(['followed', 'adapted', 'own_way']);
@@ -121,6 +141,11 @@ const planRationaleSchema = z.object({
   operatingMode: operatingModeSchema,
 }).strict();
 
+const forwardReferenceSchema = z.object({
+  closingSeed: z.string(),
+  plantedAtSession: z.number(),
+}).strict();
+
 const executionEventSchema = z.object({
   eventType: executionEventTypeSchema,
   stepOrder: z.number().optional(),
@@ -128,6 +153,43 @@ const executionEventSchema = z.object({
   durationMs: z.number().optional(),
   metadata: z.record(z.unknown()).optional(),
 }).strict();
+
+export const WeightItemSchema = z.object({
+  domain: WeightDomainSchema,
+  horizon: WeightHorizonSchema,
+  valence: WeightValenceSchema,
+}).strict();
+
+export const WeightProfileSchema = z.object({
+  domains: z.array(WeightDomainSchema),
+  domainCount: z.number(),
+  primary: WeightItemSchema,
+  heaviest: WeightItemSchema,
+  loadShape: LoadShapeSchema,
+}).strict().superRefine((profile, ctx) => {
+  if (profile.domainCount !== profile.domains.length) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['domainCount'],
+      message: 'domainCount must equal domains.length',
+    });
+  }
+
+  const expectedShape =
+    profile.domainCount <= 2
+      ? 'narrow'
+      : profile.domainCount <= 4
+      ? 'moderate'
+      : 'broad';
+
+  if (profile.loadShape !== expectedShape) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['loadShape'],
+      message: 'loadShape must be consistent with domainCount',
+    });
+  }
+});
 
 
 // ─── Exported entity schemas ─────────────────────────────────────────────────
@@ -225,6 +287,7 @@ export const OperatingPlanSchema = z.object({
   internalArchetype: archetypeSchema,
   operatingMode: operatingModeSchema,
   source: planSourceSchema,
+  forwardReference: forwardReferenceSchema.nullable().default(null),
   generatedAt: z.string(),
 }).strict();
 
@@ -320,7 +383,7 @@ export const MemorySummarySchema = z.object({
  * sensoryStyle, wakeState) and backup-eligible fields.
  */
 export const OnboardingProfileSchema = z.object({
-  schemaVersion: z.string(),
+  schemaVersion: z.literal('2.0'),
   uid: z.string(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -337,8 +400,28 @@ export const OnboardingProfileSchema = z.object({
   needsRationale: z.boolean(),
   overwhelmStyle: overwhelmStyleSchema,
   sensoryStyle: sensoryStyleSchema,
-  theWeight: z.string().nullable(),
+  theWeight: z.string(),
+  weightProfile: WeightProfileSchema.nullable().default(null),
   seasonalFocus: seasonalFocusSchema,
+  naturalTiredTime: z.enum(['before_10pm', '10pm_midnight', 'midnight_2am', 'after_2am']).nullable().default(null),
+  bedTime: z.string().nullable().default(null),
+  postWorkWorkoutMinutes: z.number().nullable().default(null),
+  hardestMorningMoment: z.string().nullable().default(null),
+  sleepMinimumHours: z.number().nullable().default(null),
+  existingRoutine: z.string().nullable().default(null),
+  desiredState: desiredStateCategorySchema.nullable().default(null),
+  // Onboarding v2 — form-aligned raw answers (device-only; archetype 2×2 derived from these)
+  firstFifteen: z.enum(['jumps_ahead', 'needs_clear', 'steady', 'slow_heavy']).nullable().default(null),
+  workspaceShape: z.enum(['safe_mode', 'too_many_tabs', 'finish_then_next', 'buzz_refresh']).nullable().default(null),
+  complimentResponse: z.enum(['as_planned', 'glad_noticed', 'know_better', 'got_lucky']).nullable().default(null),
+  disruptionResponse: z.enum(['protect', 'find_later', 'wake_earlier', 'worth_it']).nullable().default(null),
+  highStakesResponse: z.enum(['cram', 'step_away', 'reorganize', 'distract']).nullable().default(null),
+  aheadAction: z.enum(['pull_forward', 'longer_break', 'redo', 'check_phone']).nullable().default(null),
+  weightUrgency: z.enum(['48h_actionable', 'unresolvable', 'small_avoided', 'big_untouched']).nullable().default(null),
+  goals90Days: z.string().nullable().default(null),
+  desiredMorningFeelingText: z.string().nullable().default(null),
+  dreamMorningRoutine: z.string().nullable().default(null),
+  availableMorningTime: z.enum(['under_30', '30_60', '60_90', 'over_90']).nullable().default(null),
   wakeState: wakeStateSchema.optional(),
 }).strict();
 

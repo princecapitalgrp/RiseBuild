@@ -79,6 +79,33 @@ class ExecutionRepository {
   }
 
   /**
+   * Returns execution records for the last N calendar days, newest first.
+   * Skips missing dates silently.
+   *
+   * @param days — number of calendar days to look back, including today.
+   */
+  getExecutionHistory(days: number): ExecutionRecord[] {
+    if (days <= 0) return [];
+
+    const results: ExecutionRecord[] = [];
+    const now = new Date();
+
+    for (let i = 0; i < days; i++) {
+      const d = new Date(now);
+      d.setDate(d.getDate() - i);
+      const year = d.getFullYear();
+      const month = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      const dateString = `${year}-${month}-${day}`;
+
+      const record = this.getExecution(dateString);
+      if (record) results.push(record);
+    }
+
+    return results;
+  }
+
+  /**
    * Returns true if an execution record exists for today.
    */
   hasExecutionToday(): boolean {

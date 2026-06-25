@@ -10,6 +10,7 @@ import {
   KeyboardAvoidingView,
 } from 'react-native';
 import { PaletteB } from '../../design/tokens';
+import { localAnalyticsService } from '../../services/LocalAnalyticsService';
 import { todayKey } from '../../storage/keys';
 import type { OnboardingProfile, RawCheckIn } from '../../../domain/types';
 
@@ -56,6 +57,9 @@ function StepSelector({
             style={[styles.stepDot, value === n && styles.stepDotSelected]}
             onPress={() => onChange(n)}
             activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel={`${label} ${n}`}
+            accessibilityState={{ selected: value === n }}
           >
             <Text style={[styles.stepDotText, value === n && styles.stepDotTextSelected]}>
               {n}
@@ -90,6 +94,9 @@ function TimePresetRow({
             style={[styles.presetButton, value === preset && styles.presetButtonSelected]}
             onPress={() => onChange(preset)}
             activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={`${preset} minutes`}
+            accessibilityState={{ selected: value === preset }}
           >
             <Text style={[styles.presetText, value === preset && styles.presetTextSelected]}>
               {preset} min
@@ -137,6 +144,14 @@ export function CheckInFlow({ profile, onComplete }: CheckInFlowProps) {
       voiceTranscriptPresent: false,
       createdAt: now,
     };
+    localAnalyticsService.record('checkin_completed', {
+      energy,
+      stress,
+      sleepQuality: sleep,
+      availableMinutes,
+      hasWeight: !weightSkipped && weight.trim().length > 0,
+      weightSkipped,
+    });
     onComplete(checkIn);
   }, [energy, stress, sleep, availableMinutes, weight, weightSkipped, profile, onComplete]);
 
@@ -198,6 +213,7 @@ export function CheckInFlow({ profile, onComplete }: CheckInFlowProps) {
               style={styles.skipLink}
               onPress={() => setWeightSkipped(true)}
               activeOpacity={0.7}
+              accessibilityRole="button"
             >
               <Text style={styles.skipLinkText}>Skip this</Text>
             </TouchableOpacity>
@@ -208,6 +224,7 @@ export function CheckInFlow({ profile, onComplete }: CheckInFlowProps) {
           style={styles.beginButton}
           onPress={handleBegin}
           activeOpacity={0.85}
+          accessibilityRole="button"
         >
           <Text style={styles.beginButtonText}>Begin my morning →</Text>
         </TouchableOpacity>

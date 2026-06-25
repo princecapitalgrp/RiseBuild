@@ -193,8 +193,8 @@ function updateBuckets(
 
   // ── reliableFirstMoves ──────────────────────────────────────────────────────
   // First block was completed
-  const firstBlock = execution.blockEvents[0];
-  if (firstBlock && firstBlock.event === 'completed') {
+  const firstBlock = execution.blockEvents.find(e => e.event === 'completed');
+  if (firstBlock) {
     s.reliableFirstMoves = addUnique(
       s.reliableFirstMoves, firstBlock.blockType, BUCKET_CAPS.reliableFirstMoves
     );

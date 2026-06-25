@@ -9,12 +9,11 @@
  *   - Operating mode (human label)
  *   - Plan title
  *   - Completion indicator from ExecutionRecord
- *   - TrustSignal trend dot (current signal, shown only on days with a Reflection)
  *
  * No streak counters. No deletion from this screen.
  */
 
-import React, { useMemo } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   View,
   Text,
@@ -22,12 +21,11 @@ import {
   StyleSheet,
   Platform,
 } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { Colors } from '../../design/tokens';
 import { planRepository } from '../../repositories/PlanRepository';
 import { executionRepository } from '../../repositories/ExecutionRepository';
-import { reflectionRepository } from '../../repositories/ReflectionRepository';
-import { memoryRepository } from '../../repositories/MemoryRepository';
-import type { ExecutionRecord, OperatingMode, OperatingPlan, TrustTrend } from '../../../domain/types';
+import type { ExecutionRecord, OperatingMode, OperatingPlan } from '../../../domain/types';
 
 // ─── Mode labels ──────────────────────────────────────────────────────────────
 
@@ -38,18 +36,6 @@ const MODE_LABELS: Record<OperatingMode, string> = {
   HIGH_STAKES_DAY:       'High-stakes morning',
   OVERWHELM_CONTAINMENT: 'Containing the load',
 };
-
-// ─── Trust dot ────────────────────────────────────────────────────────────────
-
-const TRUST_COLORS: Record<TrustTrend, string> = {
-  BUILDING: Colors.trustBuilding,
-  STABLE:   Colors.trustStable,
-  ERODING:  Colors.trustEroding,
-};
-
-function TrustDot({ trend }: { trend: TrustTrend }) {
-  return <View style={[styles.trustDot, { backgroundColor: TRUST_COLORS[trend] }]} />;
-}
 
 // ─── Date formatting ──────────────────────────────────────────────────────────
 
@@ -79,24 +65,18 @@ function completionText(execution: ExecutionRecord | null): string {
 interface SessionCardProps {
   plan: OperatingPlan;
   execution: ExecutionRecord | null;
-  hasTrustDot: boolean;
-  trustTrend: TrustTrend | null;
 }
 
-function SessionCard({ plan, execution, hasTrustDot, trustTrend }: SessionCardProps) {
+function SessionCard({ plan, execution }: SessionCardProps) {
   const allDone = execution?.sessionCompleted === true;
   const abandoned = Boolean(execution?.sessionAbandonedAt);
   const partial = execution && !allDone && !abandoned &&
     (execution.blocksCompleted > 0 || execution.blocksSkipped > 0);
   const noData = !execution;
-
   return (
     <View style={styles.card}>
       <View style={styles.cardHeader}>
         <Text style={styles.cardDate}>{formatDate(plan.date)}</Text>
-        <View style={styles.cardHeaderRight}>
-          {hasTrustDot && trustTrend && <TrustDot trend={trustTrend} />}
-        </View>
       </View>
 
       <Text style={styles.cardMode}>{MODE_LABELS[plan.operatingMode]}</Text>
@@ -120,36 +100,33 @@ function SessionCard({ plan, execution, hasTrustDot, trustTrend }: SessionCardPr
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
+function loadHistory(): {
+  plans: OperatingPlan[];
+  executionMap: Record<string, ExecutionRecord>;
+} {
+  const historyPlans = planRepository.getPlanHistory(30);
+
+  const execMap: Record<string, ExecutionRecord> = {};
+  for (const plan of historyPlans) {
+    const exec = executionRepository.getExecution(plan.date);
+    if (exec) execMap[plan.date] = exec;
+  }
+
+  return {
+    plans: historyPlans,
+    executionMap: execMap,
+  };
+}
+
 export function HistoryView() {
   // All data sourced from MMKV — no Firestore reads anywhere in this file
-  const { plans, executionMap, reflectionDates, currentTrustTrend } = useMemo(() => {
-    const historyPlans = planRepository.getPlanHistory(30);
+  const [{ plans, executionMap }, setHistory] = useState(loadHistory);
 
-    // Build execution map: date → ExecutionRecord
-    const execMap: Record<string, ExecutionRecord> = {};
-    for (const plan of historyPlans) {
-      const exec = executionRepository.getExecution(plan.date);
-      if (exec) execMap[plan.date] = exec;
-    }
-
-    // Dates that have a reflection (trust dot appears on these)
-    const reflDates = new Set<string>();
-    for (const plan of historyPlans) {
-      const refl = reflectionRepository.getReflection(plan.date);
-      if (refl) reflDates.add(plan.date);
-    }
-
-    // Current TrustSignal — single rolling doc; shown as proxy for recent sessions
-    const trust = memoryRepository.getTrustSignal();
-    const trendValue = trust?.trend ?? null;
-
-    return {
-      plans: historyPlans,
-      executionMap: execMap,
-      reflectionDates: reflDates,
-      currentTrustTrend: trendValue,
-    };
-  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      setHistory(loadHistory());
+    }, [])
+  );
 
   return (
     <ScrollView
@@ -171,8 +148,6 @@ export function HistoryView() {
               key={plan.date}
               plan={plan}
               execution={executionMap[plan.date] ?? null}
-              hasTrustDot={reflectionDates.has(plan.date)}
-              trustTrend={reflectionDates.has(plan.date) ? currentTrustTrend : null}
             />
           ))}
         </View>
@@ -227,12 +202,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 6,
   },
-  cardHeaderRight: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: 12,
-    height: 12,
-  },
   cardDate: {
     fontSize: 12,
     color: Colors.textMuted,
@@ -271,13 +240,6 @@ const styles = StyleSheet.create({
   completionNone: {
     fontSize: 13,
     color: Colors.textMuted,
-  },
-
-  // Trust dot
-  trustDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
   },
 
   // Empty state

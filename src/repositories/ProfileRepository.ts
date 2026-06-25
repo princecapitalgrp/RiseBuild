@@ -55,7 +55,21 @@ class ProfileRepository {
       return null;
     }
 
-    return validateAndParse(OnboardingProfileSchema, parsed, PROFILE_ONBOARDING);
+    if (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      'schemaVersion' in parsed &&
+      parsed.schemaVersion !== '2.0'
+    ) {
+      this.clearOnboardingProfile();
+      return null;
+    }
+
+    return validateAndParse(
+      OnboardingProfileSchema as z.ZodType<OnboardingProfile>,
+      parsed,
+      PROFILE_ONBOARDING,
+    );
   }
 
   /**
@@ -76,6 +90,10 @@ class ProfileRepository {
     }
 
     encryptedStorage.set(PROFILE_ONBOARDING, JSON.stringify(result.data));
+  }
+
+  clearOnboardingProfile(): void {
+    encryptedStorage.delete(PROFILE_ONBOARDING);
   }
 
   // ── TheWeight draft ─────────────────────────────────────────────────────────

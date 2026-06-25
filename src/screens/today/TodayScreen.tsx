@@ -10,7 +10,7 @@
  *   C — plan exists, not done   → plan preview card + "Continue your morning"
  *   D — session completed       → quiet completion state, no CTA
  *
- * Paywall gate (days ≥ 14 && not subscribed):
+ * Paywall gate (days ≥ 14 && not subscribed && not Cohort A/internal):
  *   First decline  → inline soft gate with "Maybe Later"
  *   Grace used     → hard navigate to /(app)/paywall
  *
@@ -40,15 +40,31 @@ import { executionRepository } from '../../repositories/ExecutionRepository';
 import { memoryRepository } from '../../repositories/MemoryRepository';
 import { planRepository } from '../../repositories/PlanRepository';
 import { profileRepository } from '../../repositories/ProfileRepository';
+import { reflectionRepository } from '../../repositories/ReflectionRepository';
 import { sessionRepository } from '../../repositories/SessionRepository';
 import { subscriptionService } from '../../services/SubscriptionService';
 import { generateMorningPlan } from '../../engine/PersonalizationEngine';
+import { getModeShift, type ModeShift } from '../../engine/MetricsEngine';
+import {
+  getLatestProtocolGenerationDiagnostic,
+  getProtocolSourceBadgeText as getProtocolSourceBadgeLabel,
+} from '../../services/ProtocolGenerationDiagnostics';
+import { SHOW_PROTOCOL_SOURCE_BADGE } from '../../constants/env';
 import { PaletteB } from '../../design/tokens';
 import { FontSize, FontWeight } from '../../design/typography';
 import { todayKey } from '../../storage/keys';
 import type { Archetype, OperatingPlan } from '../../../domain/types';
 
 // ─── Greeting table ───────────────────────────────────────────────────────────
+
+// ─── Operating-mode trend line ────────────────────────────────────────────────
+// Quiet, on-brand phrasing — no numbers, no streaks, no optimization language.
+// INSUFFICIENT_DATA renders nothing.
+const MODE_TREND_COPY: Record<Exclude<ModeShift, 'INSUFFICIENT_DATA'>, string> = {
+  IMPROVING: 'Your mornings have been steadying.',
+  STABLE: 'Your mornings are holding steady.',
+  DECLINING: 'Your mornings have felt heavier lately.',
+};
 
 function getGreeting(archetype: Archetype | undefined | null): string {
   const hour = new Date().getHours();
@@ -83,6 +99,13 @@ function totalMinutes(plan: OperatingPlan): number {
   return plan.mainSequence.reduce((sum, step) => sum + step.durationMinutes, 0);
 }
 
+function getPlanSourceBadgeText(plan: OperatingPlan): string {
+  const diagnostic = getLatestProtocolGenerationDiagnostic();
+  const fallbackReason = diagnostic?.fallbackReason ?? diagnostic?.reason;
+
+  return getProtocolSourceBadgeLabel(plan.source, fallbackReason);
+}
+
 // ─── Display state ────────────────────────────────────────────────────────────
 
 type ScreenState =
@@ -91,7 +114,7 @@ type ScreenState =
   | { tag: 'A' }                              // not checked in
   | { tag: 'B'; generating: boolean }         // checked in, no plan
   | { tag: 'C'; plan: OperatingPlan }         // plan exists, incomplete
-  | { tag: 'D'; yesterdayTitle: string | null }; // session complete
+  | { tag: 'D'; yesterdayTitle: string | null; hasReflectedToday: boolean }; // session complete
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
@@ -99,6 +122,7 @@ export function TodayScreen() {
   const router = useRouter();
   const [screen, setScreen] = useState<ScreenState>({ tag: 'loading' });
   const [greeting, setGreeting] = useState('');
+  const [modeTrend, setModeTrend] = useState<ModeShift>('INSUFFICIENT_DATA');
 
   // ── Mount: derive display state ──────────────────────────────────────────────
 
@@ -109,15 +133,19 @@ export function TodayScreen() {
     // 2. Read profile
     const profile = profileRepository.getOnboardingProfile();
 
-    // 3. Set archetype-aware greeting
+    // 3. Set archetype-aware greeting + quiet operating-mode trend
     setGreeting(getGreeting(profile?.archetype));
+    setModeTrend(getModeShift());
 
     // 4. Subscription gate
+    const userProfile = profileRepository.getUserProfile();
+    const paywallExempt =
+      userProfile?.cohortId === 'A' || userProfile?.cohortId === 'internal';
     const days = sessionRepository.getDaysSinceFirstSession();
     const cached = subscriptionService.getCachedSubscriptionStatus();
     const subscribed = cached?.tier === 'premium';
 
-    if (days >= 14 && !subscribed) {
+    if (!paywallExempt && days >= 14 && !subscribed) {
       const graceUsed = sessionRepository.hasUsedGraceSession();
       if (graceUsed) {
         // Hard wall — navigate away
@@ -154,7 +182,11 @@ export function TodayScreen() {
       yesterday.setDate(yesterday.getDate() - 1);
       const yKey = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
       const prevPlan = planRepository.getPlan(yKey);
-      setScreen({ tag: 'D', yesterdayTitle: prevPlan?.planTitle ?? null });
+      setScreen({
+        tag: 'D',
+        yesterdayTitle: prevPlan?.planTitle ?? null,
+        hasReflectedToday: reflectionRepository.hasReflectionToday(),
+      });
       return;
     }
 
@@ -186,10 +218,13 @@ export function TodayScreen() {
       return;
     }
 
-    const memory = memoryRepository.getMemorySummary();
-
-    // PersonalizationEngine always returns a plan — never throws to caller
-    const result = await generateMorningPlan(profile, checkIn, memory);
+    // PersonalizationEngine always returns a plan. Memory is optional and
+    // local-only; null keeps the first-session/offline path safe.
+    const result = await generateMorningPlan(
+      profile,
+      checkIn,
+      memoryRepository.getMemorySummary(),
+    );
 
     setScreen({ tag: 'C', plan: result.plan });
   }, [screen]);
@@ -254,6 +289,11 @@ export function TodayScreen() {
           {/* ── Greeting ──────────────────────────────────────────────────── */}
           <Text style={styles.greeting}>{greeting}</Text>
 
+          {/* ── Operating-mode trend (quiet, hidden until enough data) ────── */}
+          {modeTrend !== 'INSUFFICIENT_DATA' && (
+            <Text style={styles.trendLine}>{MODE_TREND_COPY[modeTrend]}</Text>
+          )}
+
           {/* ── State A — begin morning ──────────────────────────────────── */}
           {screen.tag === 'A' && (
             <View style={styles.card}>
@@ -300,6 +340,13 @@ export function TodayScreen() {
           {/* ── State C — plan preview ───────────────────────────────────── */}
           {screen.tag === 'C' && (
             <View style={styles.card}>
+              {SHOW_PROTOCOL_SOURCE_BADGE && screen.plan.source ? (
+                <View style={styles.sourceBadge}>
+                  <Text style={styles.sourceBadgeText}>
+                    {getPlanSourceBadgeText(screen.plan)}
+                  </Text>
+                </View>
+              ) : null}
               <Text style={styles.planTitle}>{screen.plan.planTitle}</Text>
               <View style={styles.planMeta}>
                 <Text style={styles.planMetaText}>
@@ -330,6 +377,16 @@ export function TodayScreen() {
                 <Text style={styles.yesterdayTitle}>{screen.yesterdayTitle}</Text>
               ) : null}
               <Text style={styles.completedSubtext}>Tomorrow is still yours.</Text>
+              {!screen.hasReflectedToday ? (
+                <TouchableOpacity
+                  style={styles.primaryButton}
+                  onPress={() => router.push('/(app)/reflection' as never)}
+                  activeOpacity={0.85}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.primaryButtonLabel}>Reflect on today</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
           )}
         </>
@@ -368,6 +425,15 @@ const styles = StyleSheet.create({
     marginBottom: 36,
   },
 
+  // ── Operating-mode trend line ──────────────────────────────────────────────
+  trendLine: {
+    fontSize: FontSize.sm,
+    fontWeight: FontWeight.regular,
+    color: PaletteB.warmWalnut,
+    marginTop: -24,
+    marginBottom: 28,
+  },
+
   // ── Card ──────────────────────────────────────────────────────────────────
   card: {
     backgroundColor: '#FFFFFF',
@@ -375,6 +441,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 24,
     gap: 16,
+    position: 'relative',
     // Shadow
     shadowColor: PaletteB.deepBrown,
     shadowOffset: { width: 0, height: 2 },
@@ -406,6 +473,20 @@ const styles = StyleSheet.create({
   planMetaText: {
     fontSize: FontSize.base,
     color: PaletteB.warmWalnut,
+  },
+  sourceBadge: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    backgroundColor: PaletteB.amberMist,
+    borderRadius: 8,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+  },
+  sourceBadgeText: {
+    fontSize: FontSize.xs,
+    fontWeight: FontWeight.medium,
+    color: PaletteB.deepBrown,
   },
 
   // ── Buttons ───────────────────────────────────────────────────────────────

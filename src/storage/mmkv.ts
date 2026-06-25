@@ -4,9 +4,10 @@
  * Encrypted MMKV singleton. The only file in the codebase that instantiates MMKV.
  *
  * KEY MANAGEMENT:
- *   First launch  → generate 256-bit random key → store in iOS Keychain
+ *   First launch  → generate random MMKV key → store in iOS Keychain
  *   Every launch  → retrieve key from Keychain → open MMKV with that key
  *   Key failure   → throw StorageInitError (never fall back to unencrypted)
+ *   MMKV mismatch → rotate to a fresh encrypted local store
  *
  * USAGE:
  *   Call `initializeStorage()` once in app/_layout.tsx before any renders.
@@ -24,6 +25,7 @@ import { MMKV } from 'react-native-mmkv';
 // ─── Constants ───────────────────────────────────────────────────────────────
 
 const KEYCHAIN_KEY_ID = 'solis.mmkv.encryption.key';
+const KEYCHAIN_STORAGE_ID = 'solis.mmkv.storage.id';
 const MMKV_INSTANCE_ID = 'solis-encrypted-storage';
 
 // ─── Error type ──────────────────────────────────────────────────────────────
@@ -65,28 +67,75 @@ export function isStorageReady(): boolean {
 // ─── Key generation ──────────────────────────────────────────────────────────
 
 /**
- * Generates a cryptographically random 256-bit (32-byte) key
- * encoded as a 64-character lowercase hex string.
+ * Generates a cryptographically random 16-byte ASCII key.
  *
  * Uses crypto.getRandomValues (available in Hermes / RN 0.73+).
  * The generated string is never assigned to a variable with a name
  * that could leak it into logs or error payloads.
+ *
+ * react-native-mmkv 3.x rejects encryption keys longer than 16 bytes in native
+ * code, so this must stay at 16 single-byte characters.
  */
 function generateEncryptionKey(): string {
-  const bytes = new Uint8Array(32);
+  const bytes = new Uint8Array(16);
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   // crypto.getRandomValues is available in React Native 0.73+ (Hermes)
   // and in all Expo 52 environments
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
     crypto.getRandomValues(bytes);
   } else {
     // Fallback: should not occur in Expo 52 / RN 0.76 — included defensively
-    for (let i = 0; i < 32; i++) {
+    for (let i = 0; i < 16; i++) {
       bytes[i] = Math.floor(Math.random() * 256);
     }
   }
+
   return Array.from(bytes)
+    .map((b) => alphabet[b % alphabet.length])
+    .join('');
+}
+
+/**
+ * Generates a unique MMKV instance id for recovery from unreadable local data.
+ *
+ * This lets the app treat a key/database mismatch as "no local state" without
+ * deleting files manually from the simulator/device. Existing readable installs
+ * keep using MMKV_INSTANCE_ID.
+ */
+function generateStorageInstanceId(): string {
+  const bytes = new Uint8Array(4);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 4; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+
+  const suffix = Array.from(bytes)
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
+
+  return `${MMKV_INSTANCE_ID}.${Date.now().toString(36)}.${suffix}`;
+}
+
+async function persistStorageCredentials(key: string, storageId: string): Promise<void> {
+  const options = {
+    // Not migrated to a new device when restoring from backup.
+    // Intentional: MMKV data is device-local; a restored MMKV without
+    // the matching key would be unreadable. Users re-onboard on new devices.
+    keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+  };
+
+  await SecureStore.setItemAsync(KEYCHAIN_KEY_ID, key, options);
+  await SecureStore.setItemAsync(KEYCHAIN_STORAGE_ID, storageId, options);
+}
+
+function openEncryptedStorage(storageId: string, key: string): MMKV {
+  return new MMKV({
+    id: storageId,
+    encryptionKey: key,
+  });
 }
 
 // ─── Initializer ─────────────────────────────────────────────────────────────
@@ -97,7 +146,9 @@ function generateEncryptionKey(): string {
  *
  * On first launch: generates and stores the encryption key in Keychain.
  * On subsequent launches: retrieves the key from Keychain.
- * On any failure: throws StorageInitError. Never opens unencrypted storage.
+ * If existing encrypted local data cannot be opened, rotates both the key and
+ * instance id so the app starts with an empty encrypted local store.
+ * On any unrecoverable failure: throws StorageInitError. Never opens unencrypted storage.
  */
 export async function initializeStorage(): Promise<void> {
   // Idempotent: safe to call multiple times (e.g. during hot reload)
@@ -105,9 +156,11 @@ export async function initializeStorage(): Promise<void> {
 
   // ── Step 1: retrieve existing key ────────────────────────────────────────
   let key: string | null = null;
+  let storageId: string | null = null;
 
   try {
     key = await SecureStore.getItemAsync(KEYCHAIN_KEY_ID);
+    storageId = await SecureStore.getItemAsync(KEYCHAIN_STORAGE_ID);
   } catch {
     throw new StorageInitError(
       'KEYCHAIN_READ_FAILED',
@@ -121,12 +174,7 @@ export async function initializeStorage(): Promise<void> {
     const freshKey = generateEncryptionKey();
 
     try {
-      await SecureStore.setItemAsync(KEYCHAIN_KEY_ID, freshKey, {
-        // Not migrated to a new device when restoring from backup.
-        // Intentional: MMKV data is device-local; a restored MMKV without
-        // the matching key would be unreadable. Users re-onboard on new devices.
-        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-      });
+      await persistStorageCredentials(freshKey, storageId ?? MMKV_INSTANCE_ID);
     } catch {
       throw new StorageInitError(
         'KEYCHAIN_WRITE_FAILED',
@@ -138,19 +186,58 @@ export async function initializeStorage(): Promise<void> {
     key = freshKey;
   }
 
+  if (storageId === null) {
+    storageId = MMKV_INSTANCE_ID;
+
+    try {
+      await SecureStore.setItemAsync(KEYCHAIN_STORAGE_ID, storageId, {
+        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      });
+    } catch {
+      throw new StorageInitError(
+        'KEYCHAIN_WRITE_FAILED',
+        'Failed to store the MMKV storage identifier in Keychain. ' +
+          'Ensure the app has Keychain entitlements.'
+      );
+    }
+  }
+
   // ── Step 3: open encrypted MMKV instance ──────────────────────────────────
   // key is captured in closure scope only — never exposed beyond this block
   try {
-    encryptedStorage = new MMKV({
-      id: MMKV_INSTANCE_ID,
-      encryptionKey: key,
-    });
-  } catch {
-    throw new StorageInitError(
-      'MMKV_INIT_FAILED',
-      'Failed to initialise the encrypted MMKV instance. ' +
-        'The encryption key may not match the existing database.'
-    );
+    encryptedStorage = openEncryptedStorage(storageId, key);
+  } catch (err) {
+    if (__DEV__) {
+      console.warn('[Rise] Existing encrypted local storage could not open:', err);
+    }
+
+    const recoveredKey = generateEncryptionKey();
+    const recoveredStorageId = generateStorageInstanceId();
+
+    try {
+      await persistStorageCredentials(recoveredKey, recoveredStorageId);
+    } catch {
+      throw new StorageInitError(
+        'KEYCHAIN_WRITE_FAILED',
+        'Failed to reset encrypted local storage credentials after MMKV could not open.'
+      );
+    }
+
+    try {
+      encryptedStorage = openEncryptedStorage(recoveredStorageId, recoveredKey);
+      if (__DEV__) {
+        console.warn('[Rise] Encrypted local storage was unreadable; started with a fresh local store.');
+      }
+    } catch (err) {
+      if (__DEV__) {
+        console.warn('[Rise] Fresh encrypted local storage could not open:', err);
+      }
+
+      throw new StorageInitError(
+        'MMKV_INIT_FAILED',
+        'Failed to initialise encrypted local storage after resetting unreadable local data.'
+      );
+    }
   }
 
   // key goes out of scope here — it is not stored in any module-level variable

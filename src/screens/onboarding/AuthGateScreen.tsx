@@ -42,7 +42,9 @@ import {
 import { profileRepository } from '../../repositories/ProfileRepository';
 import { sessionRepository } from '../../repositories/SessionRepository';
 import { resolveCohortId } from '../../auth/resolveCohortId';
-import type { AuthProvider, UserProfile } from '../../../domain/types';
+import { notificationService } from '../../services/NotificationService';
+import { localAnalyticsService } from '../../services/LocalAnalyticsService';
+import type { AuthProvider, OnboardingProfile, UserProfile } from '../../../domain/types';
 
 // ─── Post-auth profile setup ──────────────────────────────────────────────────
 // Called once per successful auth. Creates UserProfile, resolves cohortId,
@@ -52,6 +54,7 @@ async function handlePostAuth(
   uid: string,
   provider: AuthProvider,
   email: string | null | undefined,
+  onboardingContext: OnboardingMachineContext,
   onAuthComplete: (uid: string) => void,
 ): Promise<void> {
   const cohortId = resolveCohortId();
@@ -69,8 +72,25 @@ async function handlePostAuth(
   };
 
   profileRepository.saveUserProfile(profile);
+  localAnalyticsService.record('auth_completed', {
+    provider,
+    cohortId,
+  });
   sessionRepository.clearDraftSession();
   sessionRepository.recordFirstSessionIfNeeded();
+
+  if (onboardingContext.wakeTarget) {
+    try {
+      const granted = await notificationService.requestPermissions();
+      if (granted) {
+        await notificationService.reconcile(profile, onboardingContext as OnboardingProfile);
+      }
+    } catch (err) {
+      if (__DEV__) {
+        console.warn('[Rise] Failed to schedule morning notification after onboarding:', err);
+      }
+    }
+  }
 
   onAuthComplete(uid);
 }
@@ -100,6 +120,10 @@ function friendlyError(code: string | undefined): string {
       return 'Too many attempts. Please wait a moment and try again.';
     case 'auth/network-request-failed':
       return 'No internet connection. Check your network and try again.';
+    case 'auth/google-not-configured':
+      return 'Google Sign-In is not available in this build. Use Apple or email.';
+    case 'auth/operation-not-allowed':
+      return 'Email sign-in is temporarily unavailable. Try Apple, or check back shortly.';
     case 'auth/cancelled':
     case 'ERR_REQUEST_CANCELED':
       return ''; // User cancelled — show nothing
@@ -137,14 +161,14 @@ export function AuthGateScreen({
     setLocalError('');
     try {
       const uid = await signInWithApple();
-      await handlePostAuth(uid, 'apple', null, onAuthComplete);
+      await handlePostAuth(uid, 'apple', null, context, onAuthComplete);
     } catch (err: any) {
       const msg = friendlyError(err?.code ?? err?.message);
       if (msg) onAuthFailed(msg);
     } finally {
       setLoading(null);
     }
-  }, [isLoading, onAuthComplete, onAuthFailed]);
+  }, [isLoading, context, onAuthComplete, onAuthFailed]);
 
   // ── Google ───────────────────────────────────────────────────────────────────
 
@@ -154,14 +178,14 @@ export function AuthGateScreen({
     setLocalError('');
     try {
       const uid = await signInWithGoogle();
-      await handlePostAuth(uid, 'google', null, onAuthComplete);
+      await handlePostAuth(uid, 'google', null, context, onAuthComplete);
     } catch (err: any) {
       const msg = friendlyError(err?.code ?? err?.message);
       if (msg) onAuthFailed(msg);
     } finally {
       setLoading(null);
     }
-  }, [isLoading, onAuthComplete, onAuthFailed]);
+  }, [isLoading, context, onAuthComplete, onAuthFailed]);
 
   // ── Email ────────────────────────────────────────────────────────────────────
 
@@ -199,14 +223,20 @@ export function AuthGateScreen({
         uid = await signInWithEmail(trimmedEmail, trimmedPassword);
       }
 
-      await handlePostAuth(uid, 'email', trimmedEmail, onAuthComplete);
+      await handlePostAuth(uid, 'email', trimmedEmail, context, onAuthComplete);
     } catch (err: any) {
+      if (__DEV__) {
+        console.warn('[Rise] Email auth failed:', {
+          code: err?.code,
+          message: err?.message,
+        });
+      }
       const msg = friendlyError(err?.code ?? err?.message);
       setLocalError(msg || 'Sign in failed. Please try again.');
     } finally {
       setLoading(null);
     }
-  }, [isLoading, email, password, emailMode, onAuthComplete]);
+  }, [isLoading, email, password, emailMode, context, onAuthComplete]);
 
   // ─── Render ──────────────────────────────────────────────────────────────────
 
@@ -229,7 +259,7 @@ export function AuthGateScreen({
           {context.archetype ? (
             <Text style={styles.archetypeEcho}>{context.archetype}</Text>
           ) : null}
-          <Text style={styles.title}>Create your account</Text>
+          <Text style={styles.title}>Save your protocol.</Text>
           <Text style={styles.subtitle}>
             Your profile and morning data stay on this device.
             Your account keeps your archetype safe if you ever change phones.
@@ -297,6 +327,7 @@ export function AuthGateScreen({
                 setLocalError('');
               }}
               disabled={isLoading}
+              accessibilityRole="button"
             >
               <Text style={styles.toggleText}>
                 {emailMode === 'create'
@@ -313,6 +344,7 @@ export function AuthGateScreen({
                 setLocalError('');
               }}
               disabled={isLoading}
+              accessibilityRole="button"
             >
               <Text style={styles.backText}>← Other sign-in options</Text>
             </TouchableOpacity>

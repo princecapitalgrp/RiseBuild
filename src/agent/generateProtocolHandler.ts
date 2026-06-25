@@ -1,0 +1,144 @@
+import { AgentInputSchema } from './AgentInputSchema';
+import { buildAgentSystemPrompt } from './agentSystemPrompt';
+import { OperatingPlanSchema } from '../storage/validators';
+
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+};
+
+function jsonResponse(body: unknown, status: number): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      ...CORS_HEADERS,
+      'Content-Type': 'application/json',
+    },
+  });
+}
+
+function parseAiJson(text: string): unknown {
+  const cleaned = text.replace(/^```(?:json)?\n?/, '').replace(/\n?```$/, '').trim();
+  return JSON.parse(cleaned);
+}
+
+export async function generateProtocolFromBody(body: unknown): Promise<Response> {
+  const parsed = AgentInputSchema.safeParse(body);
+  if (!parsed.success) {
+    if (process.env.NODE_ENV !== 'production') {
+      console.warn('[Rise API] generate-protocol: validation failed', parsed.error.flatten());
+    }
+    return jsonResponse(
+      { error: 'Request validation failed', details: parsed.error.flatten() },
+      400,
+    );
+  }
+
+  const apiKey = process.env.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC;
+  if (!apiKey) {
+    return jsonResponse(
+      { error: 'Server configuration error', code: 'missing-anthropic-api-key', fallback: true },
+      500,
+    );
+  }
+
+  const req = parsed.data;
+  const userMessage = `Generate one ${req.available_window}-minute morning protocol for ${req.archetype} in ${req.operating_mode}. Return JSON only.`;
+
+  let aiResponseText: string;
+  try {
+    const anthropicResponse = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4-6',
+        max_tokens: 2400,
+        system: buildAgentSystemPrompt(req),
+        messages: [{ role: 'user', content: userMessage }],
+      }),
+    });
+
+    if (!anthropicResponse.ok) {
+      const errorText = await anthropicResponse.text();
+      if (process.env.NODE_ENV !== 'production') {
+        console.warn('[Rise API] Anthropic error:', anthropicResponse.status, errorText);
+      }
+      return jsonResponse(
+        {
+          error: 'AI generation failed',
+          code: 'anthropic-non-ok',
+          status: anthropicResponse.status,
+          fallback: true,
+        },
+        500,
+      );
+    }
+
+    const anthropicData = await anthropicResponse.json() as {
+      content?: Array<{ type: string; text: string }>;
+    };
+
+    const textContent = anthropicData.content?.find(content => content.type === 'text');
+    if (!textContent?.text) {
+      return jsonResponse({ error: 'Empty AI response', fallback: true }, 500);
+    }
+
+    aiResponseText = textContent.text;
+  } catch (err) {
+    if (process.env.NODE_ENV !== 'production') {
+      console.warn('[Rise API] Anthropic fetch error:', err);
+    }
+    return jsonResponse(
+      {
+        error: 'Network error reaching AI service',
+        details: err instanceof Error ? err.message : String(err),
+        fallback: true,
+      },
+      500,
+    );
+  }
+
+  let planCandidate: unknown;
+  try {
+    planCandidate = parseAiJson(aiResponseText);
+  } catch {
+    if (process.env.NODE_ENV !== 'production') {
+      console.warn('[Rise API] Failed to parse AI JSON response:', aiResponseText.slice(0, 200));
+    }
+    return jsonResponse({ error: 'AI response was not valid JSON', fallback: true }, 500);
+  }
+
+  const candidateWithoutUid =
+    planCandidate && typeof planCandidate === 'object'
+      ? { ...planCandidate, uid: undefined }
+      : planCandidate;
+
+  if (candidateWithoutUid && typeof candidateWithoutUid === 'object') {
+    delete (candidateWithoutUid as { uid?: unknown }).uid;
+  }
+
+  const planResult = OperatingPlanSchema.omit({ uid: true }).safeParse(candidateWithoutUid);
+  if (!planResult.success) {
+    if (process.env.NODE_ENV !== 'production') {
+      console.warn('[Rise API] AI response failed schema validation:', planResult.error.flatten());
+    }
+    return jsonResponse(
+      { error: 'AI response failed schema validation', details: planResult.error.flatten(), fallback: true },
+      500,
+    );
+  }
+
+  return jsonResponse({ plan: planResult.data }, 200);
+}
+
+export function generateProtocolOptionsResponse(): Response {
+  return new Response(null, {
+    status: 204,
+    headers: CORS_HEADERS,
+  });
+}

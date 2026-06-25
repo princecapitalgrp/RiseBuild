@@ -51,11 +51,15 @@ export const MMKV_KEYS = {
   // ── Reflection ─────────────────────────────────────────────────────────────
   REFLECTION_PREFIX:            'solis.reflection.',
 
+  // ── Feedback ───────────────────────────────────────────────────────────────
+  FEEDBACK_PREFIX:              'solis.feedback.',
+
   // ── Memory ─────────────────────────────────────────────────────────────────
   MEMORY_SUMMARY:               'solis.memory.summary',
 
   // ── Metrics ────────────────────────────────────────────────────────────────
   METRICS_MODE_LOG:              'solis.metrics.mode_log',
+  LOCAL_ANALYTICS_EVENTS:       'solis.analytics.events',
 
   // ── Trust ──────────────────────────────────────────────────────────────────
   TRUST_SIGNAL:                 'solis.trust.signal',
@@ -70,6 +74,7 @@ export const MMKV_KEYS = {
 
   // ── Notifications ──────────────────────────────────────────────────────────
   NOTIFICATION_PERMISSION:      'solis.notification.permission',
+  NOTIFICATION_ATTRIBUTION:     'solis.notification.attribution',
 
   // ── Session ────────────────────────────────────────────────────────────────
   // Populated by MemoryEngine after three sessions of observation.
@@ -106,13 +111,16 @@ export const {
   EXECUTION_LATEST,
   EXECUTION_HISTORY_PREFIX,
   REFLECTION_PREFIX,
+  FEEDBACK_PREFIX,
   MEMORY_SUMMARY,
   METRICS_MODE_LOG,
+  LOCAL_ANALYTICS_EVENTS,
   TRUST_SIGNAL,
   SUBSCRIPTION_CACHE,
   SUBSCRIPTION_FIRST_SESSION_DATE,
   SUBSCRIPTION_GRACE_USED,
   NOTIFICATION_PERMISSION,
+  NOTIFICATION_ATTRIBUTION,
   SESSION_WAKE_STATE_INFERRED,
   COHORT_SOURCE,
 } = MMKV_KEYS;

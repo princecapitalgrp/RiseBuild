@@ -3,6 +3,7 @@
     "name": "Rise by Solis",
     "slug": "rise-by-solis",
     "version": "1.0.0",
+    "newArchEnabled": true,
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "rise",
@@ -30,6 +31,18 @@
         ]
       },
       "infoPlist": {
+        "CFBundleURLTypes": [
+          {
+            "CFBundleURLSchemes": [
+              "com.googleusercontent.apps.404058225095-7nch2oalug9d5s18lan9b4uftnt7e05i"
+            ]
+          }
+        ],
+        "NSLocalNetworkUsageDescription": "Rise uses your local network during development to connect to the Metro bundler.",
+        "NSBonjourServices": [
+          "_http._tcp",
+          "_https._tcp"
+        ],
         "NSPrivacyAccessedAPITypes": [
           {
             "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",

@@ -11,10 +11,11 @@
  *   3. What helped? (optional text)
  *   4. What got in the way? (optional text)
  *
- * On submit: writes Reflection → MemoryEngine.update() → TrustEvaluator.evaluate()
- * On skip: writes minimal Reflection with default values
+ * On submit: writes Reflection, MemorySummary, and TrustSignal.
+ * On skip: writes minimal Reflection, MemorySummary, and TrustSignal.
  *
  * Raw text fields (helpedMost, gotInWay) are device-only. Never sent to server.
+ * Reflection completion updates MemorySummary and TrustSignal locally.
  */
 
 import React, { useState, useCallback, useMemo } from 'react';
@@ -30,10 +31,11 @@ import {
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Colors } from '../../design/tokens';
-import { reflectionRepository } from '../../repositories/ReflectionRepository';
 import { memoryEngine } from '../../engine/MemoryEngine';
 import { trustEvaluator } from '../../engine/TrustEvaluator';
 import { memoryRepository } from '../../repositories/MemoryRepository';
+import { reflectionRepository } from '../../repositories/ReflectionRepository';
+import { localAnalyticsService } from '../../services/LocalAnalyticsService';
 import { todayKey } from '../../storage/keys';
 import type {
   Archetype,
@@ -80,6 +82,9 @@ function StarRating({
           }}
           activeOpacity={0.7}
           style={styles.starButton}
+          accessibilityRole="button"
+          accessibilityLabel={`${n} star${n === 1 ? '' : 's'}`}
+          accessibilityState={{ selected: n <= value }}
         >
           <Text style={[styles.star, n <= value && styles.starFilled]}>★</Text>
         </TouchableOpacity>
@@ -114,6 +119,8 @@ function SequencePicker({
             onChange(opt.value);
           }}
           activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityState={{ selected: value === opt.value }}
         >
           <Text style={[styles.sequenceOptionText, value === opt.value && styles.sequenceOptionTextSelected]}>
             {opt.label}
@@ -153,6 +160,21 @@ function OptionalTextField({
       />
     </View>
   );
+}
+
+function persistLearningState(
+  reflection: Reflection,
+  executionRecord: ExecutionRecord,
+  profile: OnboardingProfile,
+): void {
+  reflectionRepository.saveReflection(reflection);
+  memoryEngine.update(reflection, executionRecord, profile);
+  const trustSignal = trustEvaluator.evaluate(
+    reflection,
+    executionRecord,
+    memoryRepository.getTrustSignal(),
+  );
+  memoryRepository.saveTrustSignal(trustSignal);
 }
 
 // ─── Main component ───────────────────────────────────────────────────────────
@@ -207,12 +229,14 @@ export function ReflectionView({ executionRecord, profile, onComplete }: Reflect
       gotInWay.trim() || null,
     );
 
-    reflectionRepository.saveReflection(reflection);
-    memoryEngine.update(reflection, executionRecord, profile);
-
-    const currentTrust = memoryRepository.getTrustSignal();
-    const newTrust = trustEvaluator.evaluate(reflection, executionRecord, currentTrust);
-    memoryRepository.saveTrustSignal(newTrust);
+    persistLearningState(reflection, executionRecord, profile);
+    localAnalyticsService.record('reflection_saved', {
+      feltAccurate,
+      followedSequence,
+      skipped: false,
+      hasHelpedText: helpedMost.trim().length > 0,
+      hasInWayText: gotInWay.trim().length > 0,
+    });
 
     setSubmitting(false);
     onComplete();
@@ -224,7 +248,14 @@ export function ReflectionView({ executionRecord, profile, onComplete }: Reflect
   const handleSkip = useCallback(() => {
     // Write minimal reflection — all optional fields absent
     const reflection = buildReflection(3, 'followed', null, null);
-    reflectionRepository.saveReflection(reflection);
+    persistLearningState(reflection, executionRecord, profile);
+    localAnalyticsService.record('reflection_saved', {
+      feltAccurate: 3,
+      followedSequence: 'followed',
+      skipped: true,
+      hasHelpedText: false,
+      hasInWayText: false,
+    });
     onComplete();
   }, [buildReflection, onComplete]);
 
@@ -261,6 +292,26 @@ export function ReflectionView({ executionRecord, profile, onComplete }: Reflect
           <SequencePicker value={followedSequence} onChange={setFollowedSequence} />
         </View>
 
+        {/* Actions */}
+        <TouchableOpacity
+          style={[styles.submitButton, !canSubmit && styles.submitButtonDisabled]}
+          onPress={handleSubmit}
+          disabled={!canSubmit}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+        >
+          <Text style={styles.submitButtonText}>Done</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.skipLink}
+          onPress={handleSkip}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+        >
+          <Text style={styles.skipLinkText}>Skip reflection</Text>
+        </TouchableOpacity>
+
         {/* Q3 — What helped */}
         <OptionalTextField
           label="What helped most?"
@@ -276,24 +327,6 @@ export function ReflectionView({ executionRecord, profile, onComplete }: Reflect
           onChange={setGotInWay}
           placeholder="Optional — skip if nothing comes to mind"
         />
-
-        {/* Actions */}
-        <TouchableOpacity
-          style={[styles.submitButton, !canSubmit && styles.submitButtonDisabled]}
-          onPress={handleSubmit}
-          disabled={!canSubmit}
-          activeOpacity={0.85}
-        >
-          <Text style={styles.submitButtonText}>Done</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.skipLink}
-          onPress={handleSkip}
-          activeOpacity={0.7}
-        >
-          <Text style={styles.skipLinkText}>Skip reflection</Text>
-        </TouchableOpacity>
 
         <View style={styles.bottomSpacer} />
       </ScrollView>
@@ -314,7 +347,7 @@ const styles = StyleSheet.create({
   contentContainer: {
     paddingHorizontal: 24,
     paddingTop: Platform.OS === 'ios' ? 60 : 36,
-    paddingBottom: 40,
+    paddingBottom: 96,
   },
 
   // Heading
@@ -430,6 +463,6 @@ const styles = StyleSheet.create({
   },
 
   bottomSpacer: {
-    height: 40,
+    height: 80,
   },
 });
