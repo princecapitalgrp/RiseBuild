@@ -57,3 +57,4 @@ npm_install_*.log
 # Throwaway visual previews (brainstorming aids)
 .preview/
 .vercel
+.env*.local

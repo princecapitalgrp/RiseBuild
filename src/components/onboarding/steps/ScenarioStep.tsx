@@ -9,7 +9,7 @@
  * scroll view with natural height and `description` is optional.
  */
 
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Platform } from 'react-native';
 import type { StepProps } from '../OnboardingFlow';
 import { PaletteB } from '../../../design/tokens';
@@ -38,15 +38,14 @@ export function ScenarioStep({
   const current = context[config.field] as string | undefined;
   const [selected, setSelected] = useState<string | undefined>(current);
 
-  useEffect(() => {
-    if (selected === undefined) return;
-    const timer = setTimeout(() => {
-      onNext({ [config.field]: selected } as Partial<OnboardingProfile>);
-    }, 220);
-    return () => clearTimeout(timer);
-  }, [selected, onNext, config.field]);
-
-  const handleSelect = useCallback((value: string) => setSelected(value), []);
+  // Advance only on an explicit tap — never on mount. Navigating BACK mounts this step
+  // with the stored answer selected (for highlight); it must NOT auto-advance forward.
+  const handleSelect = useCallback((value: string) => {
+    setSelected(value); // immediate visual confirmation
+    setTimeout(() => {
+      onNext({ [config.field]: value } as Partial<OnboardingProfile>);
+    }, 180);
+  }, [onNext, config.field]);
 
   return (
     <View style={styles.root}>

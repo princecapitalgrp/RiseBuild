@@ -6,16 +6,20 @@ export type FeedbackRecord = {
   id: string;
   category: 'bug' | 'confusing' | 'useful' | 'other';
   message: string;
+  delivery: 'local_only';
+  status: 'stored_on_device';
   createdAt: string;
 };
 
 class FeedbackRepository {
-  saveFeedback(input: Omit<FeedbackRecord, 'schemaVersion' | 'id' | 'createdAt'>): FeedbackRecord {
+  saveFeedback(input: Pick<FeedbackRecord, 'category' | 'message'>): FeedbackRecord {
     const record: FeedbackRecord = {
       schemaVersion: '1.0',
       id: `${Date.now()}`,
       category: input.category,
       message: input.message.trim(),
+      delivery: 'local_only',
+      status: 'stored_on_device',
       createdAt: new Date().toISOString(),
     };
 

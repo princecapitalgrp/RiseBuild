@@ -197,7 +197,7 @@ export type BlockType = 'ground' | 'ignite' | 'cognition' | 'reset' | 'anchor';
 
 export type ConfidenceNote = 'high' | 'medium' | 'low';
 
-export type FollowedSequence = 'followed' | 'adapted' | 'own_way';
+export type FollowedSequence = 'followed' | 'adapted' | 'own_way' | 'did_not_follow';
 
 /** Whether the OperatingPlan was AI-generated or produced by the rule-based fallback. */
 export type PlanSource = 'ai' | 'rule-based';

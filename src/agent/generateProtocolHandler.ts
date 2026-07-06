@@ -23,6 +23,32 @@ function parseAiJson(text: string): unknown {
   return JSON.parse(cleaned);
 }
 
+// The model occasionally emits enum synonyms (e.g. confidenceNote 'moderate') that fail
+// OperatingPlanSchema and 500 the request. Normalize known drift in place before validation.
+const CONFIDENCE_NOTE_ALIASES: Record<string, 'high' | 'medium' | 'low'> = {
+  moderate: 'medium', mid: 'medium', med: 'medium', neutral: 'medium',
+  hi: 'high', strong: 'high',
+  lo: 'low', weak: 'low',
+};
+
+export function normalizeEnumDrift(candidate: unknown): void {
+  if (!candidate || typeof candidate !== 'object') return;
+  const c = candidate as Record<string, unknown>;
+  if (typeof c.confidenceNote === 'string') {
+    const alias = CONFIDENCE_NOTE_ALIASES[c.confidenceNote.trim().toLowerCase()];
+    if (alias) c.confidenceNote = alias;
+  }
+}
+
+export function getAnthropicApiKey(): string | null {
+  return (
+    process.env.ANTHROPIC_API_KEY ||
+    process.env.ANTHROPIC ||
+    process.env.anthropicbumba ||
+    null
+  );
+}
+
 export async function generateProtocolFromBody(body: unknown): Promise<Response> {
   const parsed = AgentInputSchema.safeParse(body);
   if (!parsed.success) {
@@ -35,7 +61,7 @@ export async function generateProtocolFromBody(body: unknown): Promise<Response>
     );
   }
 
-  const apiKey = process.env.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC;
+  const apiKey = getAnthropicApiKey();
   if (!apiKey) {
     return jsonResponse(
       { error: 'Server configuration error', code: 'missing-anthropic-api-key', fallback: true },
@@ -121,6 +147,8 @@ export async function generateProtocolFromBody(body: unknown): Promise<Response>
   if (candidateWithoutUid && typeof candidateWithoutUid === 'object') {
     delete (candidateWithoutUid as { uid?: unknown }).uid;
   }
+
+  normalizeEnumDrift(candidateWithoutUid);
 
   const planResult = OperatingPlanSchema.omit({ uid: true }).safeParse(candidateWithoutUid);
   if (!planResult.success) {

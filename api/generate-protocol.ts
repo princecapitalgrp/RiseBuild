@@ -1,31 +1,32 @@
+/**
+ * Vercel serverless adapter for POST /api/generate-protocol.
+ *
+ * The generation contract lives in src/agent/generateProtocolHandler.ts so the
+ * app and deployed function cannot drift on validation, privacy, or response
+ * shape. The mobile client expects a JSON envelope: { plan: OperatingPlan }.
+ */
+
+import type { VercelRequest, VercelResponse } from '@vercel/node';
 import {
   generateProtocolFromBody,
   generateProtocolOptionsResponse,
 } from '../src/agent/generateProtocolHandler';
 
-type VercelRequest = {
-  method?: string;
-  body?: unknown;
-};
-
-type VercelResponse = {
-  setHeader(name: string, value: string): void;
-  status(code: number): VercelResponse;
-  send(body: string): void;
-  json(body: unknown): void;
-};
-
-async function sendFetchResponse(response: Response, res: VercelResponse): Promise<void> {
-  response.headers.forEach((value: string, key: string) => {
+async function writeWebResponse(
+  webResponse: Response,
+  res: VercelResponse,
+): Promise<void> {
+  webResponse.headers.forEach((value: string, key: string) => {
     res.setHeader(key, value);
   });
 
-  res.status(response.status).send(await response.text());
+  const text = await webResponse.text();
+  res.status(webResponse.status).send(text);
 }
 
-export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
+export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method === 'OPTIONS') {
-    await sendFetchResponse(generateProtocolOptionsResponse(), res);
+    await writeWebResponse(generateProtocolOptionsResponse(), res);
     return;
   }
 
@@ -35,5 +36,5 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     return;
   }
 
-  await sendFetchResponse(await generateProtocolFromBody(req.body), res);
+  await writeWebResponse(await generateProtocolFromBody(req.body), res);
 }

@@ -191,11 +191,14 @@ export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     <View style={styles.root}>
       <ProgressBar current={currentStepIndex + 1} total={TOTAL_QUESTION_STEPS} />
       <View style={styles.stepContainer}>
-        {stateValue === 'bedTime' && <BedTimeStep {...stepProps} />}
-        {stateValue === 'wakeTime' && <WakeTimeStep {...stepProps} />}
-        {scenarioConfig && <ScenarioStep {...stepProps} config={scenarioConfig} />}
+        {/* key={stateValue} remounts per question, so each step has isolated input state
+            initialised from its OWN field — no bleed between questions. */}
+        {stateValue === 'bedTime' && <BedTimeStep key={stateValue} {...stepProps} />}
+        {stateValue === 'wakeTime' && <WakeTimeStep key={stateValue} {...stepProps} />}
+        {scenarioConfig && <ScenarioStep key={stateValue} {...stepProps} config={scenarioConfig} />}
         {textConfig && (
           <TextStep
+            key={stateValue}
             {...stepProps}
             config={textConfig}
             onSkip={stateValue === 'theWeight' ? () => send({ type: 'SKIP' }) : undefined}

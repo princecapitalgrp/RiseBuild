@@ -58,8 +58,8 @@ export function configureGoogleSignIn(): boolean {
 
 function generateRawNonce(length = 32): string {
   const charset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  const array = new Uint8Array(length);
-  crypto.getRandomValues(array);
+  // React Native (Hermes) has no global `crypto`. Use expo-crypto's CSPRNG.
+  const array = Crypto.getRandomBytes(length);
   return Array.from(array)
     .map((b) => charset[b % charset.length])
     .join('');

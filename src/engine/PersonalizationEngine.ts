@@ -68,9 +68,19 @@ export interface MorningPlanResult {
 // In Expo managed workflow the API route is served from the same origin.
 // The EXPO_PUBLIC_ prefix is safe — this is a path, not a secret.
 
+// The deployed Vercel→Anthropic generation measured 32–47s end-to-end (see RC verification).
+// A 25s timeout aborted every real request, forcing a silent rule-based fallback on device.
+// 60s gives headroom above measured latency. (Server-side latency reduction is the real
+// long-term fix; this restores the AI path in the meantime.)
+const AI_ROUTE_TIMEOUT_MS = 60000;
+
 function getApiBase(): string {
   if (process.env.EXPO_PUBLIC_API_BASE_URL) {
     return process.env.EXPO_PUBLIC_API_BASE_URL;
+  }
+  if (!__DEV__) {
+    // Release builds: hard-default to the live Vercel endpoint.
+    return 'https://risebuild.vercel.app';
   }
   // Default for local dev (Expo Router default port).
   return 'http://localhost:8081';
@@ -78,6 +88,27 @@ function getApiBase(): string {
 
 function aiProtocolsEnabled(): boolean {
   return process.env.EXPO_PUBLIC_ENABLE_AI_PROTOCOLS === 'true';
+}
+
+export async function fetchAiRouteWithTimeout(
+  url: string,
+  requestBody: unknown,
+  timeoutMs = AI_ROUTE_TIMEOUT_MS,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    return await fetchImpl(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(requestBody),
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 // ─── AI plan generation ───────────────────────────────────────────────────────
@@ -103,20 +134,22 @@ async function generatePlanViaAI(
 
   let response: Response;
   try {
-    response = await fetch(`${getApiBase()}/api/generate-protocol`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(requestBody),
-    });
+    response = await fetchAiRouteWithTimeout(`${getApiBase()}/api/generate-protocol`, requestBody);
   } catch (err) {
+    const errorName = err instanceof Error ? err.name : 'unknown';
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    const urlUsed = `${getApiBase()}/api/generate-protocol`;
+
     recordProtocolGenerationDiagnostic({
       source: 'rule-based',
-      reason: 'network-error-reaching-ai-route',
-      details: err instanceof Error ? err.message : String(err),
+      reason: isAbort ? 'ai-route-timeout' : 'network-error-reaching-ai-route',
+      details: { errorName, errorMessage, urlUsed },
     });
-    if (__DEV__) {
-      console.warn('[Rise] PersonalizationEngine: network error reaching AI route — using fallback');
-    }
+    console.error(
+      '[Rise] PersonalizationEngine: fetch failed',
+      JSON.stringify({ url: urlUsed, errorName, errorMessage, isAbort }),
+    );
     return null;
   }
 
@@ -128,19 +161,18 @@ async function generatePlanViaAI(
       details = null;
     }
 
+    const urlUsed = `${getApiBase()}/api/generate-protocol`;
+
     recordProtocolGenerationDiagnostic({
       source: 'rule-based',
       reason: 'ai-route-non-ok',
       status: response.status,
       details,
     });
-
-    if (__DEV__) {
-      console.warn(
-        `[Rise] PersonalizationEngine: AI route returned ${response.status} — using fallback`,
-        details,
-      );
-    }
+    console.error(
+      '[Rise] PersonalizationEngine: AI route returned non-OK',
+      JSON.stringify({ url: urlUsed, status: response.status, details }),
+    );
     return null;
   }
 

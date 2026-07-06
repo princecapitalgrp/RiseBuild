@@ -44,19 +44,22 @@ import { sessionRepository } from '../../repositories/SessionRepository';
 import { resolveCohortId } from '../../auth/resolveCohortId';
 import { notificationService } from '../../services/NotificationService';
 import { localAnalyticsService } from '../../services/LocalAnalyticsService';
+import { accountIsolationService } from '../../services/AccountIsolationService';
 import type { AuthProvider, OnboardingProfile, UserProfile } from '../../../domain/types';
 
 // ─── Post-auth profile setup ──────────────────────────────────────────────────
 // Called once per successful auth. Creates UserProfile, resolves cohortId,
 // clears onboarding draft, and stamps the first session date.
 
-async function handlePostAuth(
+export async function handlePostAuth(
   uid: string,
   provider: AuthProvider,
   email: string | null | undefined,
   onboardingContext: OnboardingMachineContext,
   onAuthComplete: (uid: string) => void,
 ): Promise<void> {
+  accountIsolationService.enforceForUid(uid);
+
   const cohortId = resolveCohortId();
 
   const profile: UserProfile = {
@@ -163,8 +166,16 @@ export function AuthGateScreen({
       const uid = await signInWithApple();
       await handlePostAuth(uid, 'apple', null, context, onAuthComplete);
     } catch (err: any) {
-      const msg = friendlyError(err?.code ?? err?.message);
-      if (msg) onAuthFailed(msg);
+      // ── TEMP RC1 DIAGNOSTIC — revert before TestFlight ──────────────────────
+      // Surface the raw Firebase/Apple error code + message instead of the masked
+      // friendly text, so we can read the real code on-device. Cancellation is
+      // still suppressed (user backing out is not an error).
+      const rawCode = err?.code ?? 'no-code';
+      console.warn('[Rise][AppleSignIn] raw error:', rawCode, err?.message, err);
+      if (rawCode !== 'ERR_REQUEST_CANCELED') {
+        onAuthFailed(`[diag] Apple ${rawCode}: ${err?.message ?? String(err)}`);
+      }
+      // ── END TEMP DIAGNOSTIC ─────────────────────────────────────────────────
     } finally {
       setLoading(null);
     }

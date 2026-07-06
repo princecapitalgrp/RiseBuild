@@ -15,7 +15,7 @@ export type ProtocolSourceBadgeText =
 let latestDiagnostic: ProtocolGenerationDiagnostic | null = null;
 
 function diagnosticsLoggingEnabled(): boolean {
-  return __DEV__ || process.env.EXPO_PUBLIC_SHOW_PROTOCOL_SOURCE_BADGE === 'true';
+  return process.env.EXPO_PUBLIC_SHOW_PROTOCOL_SOURCE_BADGE !== 'false';
 }
 
 export function recordProtocolGenerationDiagnostic(

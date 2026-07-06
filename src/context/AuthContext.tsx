@@ -26,6 +26,9 @@ import React, {
   useMemo,
 } from 'react';
 import { onAuthStateChanged, signOut as firebaseSignOut } from '../services/AuthService';
+import { useStorageBoot } from './StorageBootContext';
+import { setActiveAccountUid } from '../storage/mmkv';
+import { accountIsolationService } from '../services/AccountIsolationService';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -46,7 +49,9 @@ const AuthContext = createContext<AuthState>({
 // ─── Provider ─────────────────────────────────────────────────────────────────
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const boot = useStorageBoot();
   const [uid, setUid] = useState<string | null>(null);
+  const [firebaseResolved, setFirebaseResolved] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
@@ -55,15 +60,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // so isLoading flips to false quickly — no blank-screen flash.
     const unsubscribe = onAuthStateChanged((nextUid) => {
       setUid(nextUid);
-      setIsLoading(false);
+      setFirebaseResolved(true);
     });
     return unsubscribe;
   }, []);
 
+  useEffect(() => {
+    if (boot.status !== 'ready' || !firebaseResolved) {
+      setIsLoading(true);
+      return;
+    }
+
+    setActiveAccountUid(uid);
+    setIsLoading(false);
+  }, [boot.status, firebaseResolved, uid]);
+
   const signOut = useCallback(async () => {
+    if (uid) {
+      accountIsolationService.clearLocalUserData(uid);
+    }
     await firebaseSignOut();
+    setActiveAccountUid(null);
     // uid will update automatically via the onAuthStateChanged listener.
-  }, []);
+  }, [uid]);
 
   const value = useMemo<AuthState>(
     () => ({ uid, isLoading, signOut }),

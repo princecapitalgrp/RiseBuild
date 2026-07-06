@@ -1,0 +1,7 @@
+{
+  "functions": {
+    "api/generate-protocol.ts": {
+      "maxDuration": 60
+    }
+  }
+}

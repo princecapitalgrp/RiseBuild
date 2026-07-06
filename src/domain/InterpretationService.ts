@@ -130,8 +130,7 @@ function computeAvailableWindow(
   profile: OnboardingProfile
 ): number {
   const raw = checkIn.availableMinutes > 0 ? checkIn.availableMinutes : profile.preferredDuration;
-  const capped = Math.min(raw, profile.preferredDuration);
-  return Math.max(5, capped);
+  return Math.max(5, raw);
 }
 
 // ─── Step 5 — Detect time-specific weight ────────────────────────────────────

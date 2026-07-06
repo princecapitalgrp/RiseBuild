@@ -89,7 +89,7 @@ export const WeightValenceSchema = z.enum(['aspirational', 'dread', 'mixed', 'ne
 export const LoadShapeSchema = z.enum(['narrow', 'moderate', 'broad']);
 const blockTypeSchema = z.enum(['ground', 'ignite', 'cognition', 'reset', 'anchor']);
 const confidenceNoteSchema = z.enum(['high', 'medium', 'low']);
-const followedSequenceSchema = z.enum(['followed', 'adapted', 'own_way']);
+const followedSequenceSchema = z.enum(['followed', 'adapted', 'own_way', 'did_not_follow']);
 const planSourceSchema = z.enum(['ai', 'rule-based']);
 const executionEventTypeSchema = z.enum([
   'session_started',

@@ -21,6 +21,15 @@
 
 import * as SecureStore from 'expo-secure-store';
 import { MMKV } from 'react-native-mmkv';
+import {
+  COHORT_SOURCE,
+  CONSENT_TIMESTAMP,
+  NOTIFICATION_ATTRIBUTION,
+  NOTIFICATION_PERMISSION,
+  ONBOARDING_DRAFT_SESSION,
+  ONBOARDING_DRAFT_STEP_INDEX,
+  ONBOARDING_DRAFT_THE_WEIGHT,
+} from './keys';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -51,8 +60,83 @@ export class StorageInitError extends Error {
 
 // Definite assignment: valid only after initializeStorage() resolves.
 // Any access before that resolves is a programming error.
-// eslint-disable-next-line prefer-const
-export let encryptedStorage!: MMKV;
+let rawEncryptedStorage!: MMKV;
+let activeAccountUid: string | null = null;
+
+type StorageValue = string | number | boolean | ArrayBuffer;
+
+const GLOBAL_KEYS = new Set<string>([
+  COHORT_SOURCE,
+  CONSENT_TIMESTAMP,
+  NOTIFICATION_ATTRIBUTION,
+  NOTIFICATION_PERMISSION,
+  ONBOARDING_DRAFT_SESSION,
+  ONBOARDING_DRAFT_STEP_INDEX,
+  ONBOARDING_DRAFT_THE_WEIGHT,
+]);
+
+function isGlobalKey(key: string): boolean {
+  return GLOBAL_KEYS.has(key);
+}
+
+function namespacePrefix(uid: string): string {
+  return `solis.user.${uid}.`;
+}
+
+function scopedKey(key: string): string {
+  if (isGlobalKey(key)) return key;
+  return `${namespacePrefix(activeAccountUid ?? '__signed_out__')}${key}`;
+}
+
+export const encryptedStorage = {
+  getString(key: string): string | undefined {
+    return rawEncryptedStorage.getString(scopedKey(key));
+  },
+
+  getBoolean(key: string): boolean | undefined {
+    return rawEncryptedStorage.getBoolean(scopedKey(key));
+  },
+
+  getNumber(key: string): number | undefined {
+    return rawEncryptedStorage.getNumber(scopedKey(key));
+  },
+
+  set(key: string, value: StorageValue): void {
+    rawEncryptedStorage.set(scopedKey(key), value);
+  },
+
+  delete(key: string): void {
+    rawEncryptedStorage.delete(scopedKey(key));
+  },
+
+  contains(key: string): boolean {
+    return rawEncryptedStorage.contains(scopedKey(key));
+  },
+
+  getAllKeys(): string[] {
+    return rawEncryptedStorage.getAllKeys();
+  },
+
+  clearAll(): void {
+    rawEncryptedStorage.clearAll();
+  },
+};
+
+export function setActiveAccountUid(uid: string | null): void {
+  activeAccountUid = uid;
+}
+
+export function getActiveAccountUid(): string | null {
+  return activeAccountUid;
+}
+
+export function clearAccountNamespace(uid: string): void {
+  const prefix = namespacePrefix(uid);
+  rawEncryptedStorage
+    .getAllKeys()
+    .filter(key => key.startsWith(prefix))
+    .forEach(key => rawEncryptedStorage.delete(key));
+}
 
 /**
  * Returns true once initializeStorage() has resolved successfully.
@@ -61,7 +145,7 @@ export let encryptedStorage!: MMKV;
  * any navigation renders.
  */
 export function isStorageReady(): boolean {
-  return encryptedStorage !== undefined;
+  return rawEncryptedStorage !== undefined;
 }
 
 // ─── Key generation ──────────────────────────────────────────────────────────
@@ -205,7 +289,7 @@ export async function initializeStorage(): Promise<void> {
   // ── Step 3: open encrypted MMKV instance ──────────────────────────────────
   // key is captured in closure scope only — never exposed beyond this block
   try {
-    encryptedStorage = openEncryptedStorage(storageId, key);
+    rawEncryptedStorage = openEncryptedStorage(storageId, key);
   } catch (err) {
     if (__DEV__) {
       console.warn('[Rise] Existing encrypted local storage could not open:', err);
@@ -224,7 +308,7 @@ export async function initializeStorage(): Promise<void> {
     }
 
     try {
-      encryptedStorage = openEncryptedStorage(recoveredStorageId, recoveredKey);
+      rawEncryptedStorage = openEncryptedStorage(recoveredStorageId, recoveredKey);
       if (__DEV__) {
         console.warn('[Rise] Encrypted local storage was unreadable; started with a fresh local store.');
       }

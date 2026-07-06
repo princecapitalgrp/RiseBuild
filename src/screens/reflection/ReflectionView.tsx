@@ -7,7 +7,7 @@
  *
  * Four questions:
  *   1. Accuracy — felt accurate? (1–5 stars)
- *   2. Sequence — followed / adapted / own_way
+ *   2. Sequence — followed / adapted / own_way / did_not_follow
  *   3. What helped? (optional text)
  *   4. What got in the way? (optional text)
  *
@@ -99,6 +99,7 @@ const SEQUENCE_OPTIONS: { value: FollowedSequence; label: string }[] = [
   { value: 'followed', label: 'Followed it' },
   { value: 'adapted',  label: 'Adapted it' },
   { value: 'own_way',  label: 'Went my own way' },
+  { value: 'did_not_follow', label: "Didn't follow it" },
 ];
 
 function SequencePicker({

@@ -7,7 +7,7 @@
  *   accuracyTrend:            rolling average of feltAccurate/5 over last 7 reflections
  *   followThroughConsistency: blocksCompleted / totalBlocks for current session
  *   abandonmentRate:          exponential moving average (α=0.2) — lower is better
- *   correctionFrequency:      followed=0.0, adapted=0.5, own_way=1.0 (rolling avg 7)
+ *   correctionFrequency:      followed=0.0, adapted=0.5, own_way/did_not_follow=1.0 (rolling avg 7)
  *   beginWillingness:         time from plan generation to first block start
  *
  * Composite (weighted, 0–1):
@@ -70,7 +70,7 @@ function computeAbandonmentRate(
 
 /**
  * Rolling average of correction frequency over last 7 sessions.
- * followed = 0.0, adapted = 0.5, own_way = 1.0
+ * followed = 0.0, adapted = 0.5, own_way/did_not_follow = 1.0
  */
 function computeCorrectionFrequency(current: Reflection): number {
   const recent = reflectionRepository.getRecentReflections(7);
@@ -78,9 +78,10 @@ function computeCorrectionFrequency(current: Reflection): number {
   if (all.length === 0) return 0.5;
 
   const correctionValues: Record<string, number> = {
-    followed: 0.0,
-    adapted:  0.5,
-    own_way:  1.0,
+    followed:       0.0,
+    adapted:        0.5,
+    own_way:        1.0,
+    did_not_follow: 1.0,
   };
 
   const avg = all.reduce((sum, r) => sum + (correctionValues[r.followedSequence] ?? 0.5), 0) / all.length;

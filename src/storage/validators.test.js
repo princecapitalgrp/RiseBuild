@@ -1,4 +1,4 @@
-const { OnboardingProfileSchema, WeightProfileSchema } = require('./validators');
+const { OnboardingProfileSchema, ReflectionSchema, WeightProfileSchema } = require('./validators');
 
 describe('WeightProfileSchema', () => {
   const item = {
@@ -93,5 +93,22 @@ describe('OnboardingProfileSchema onboarding v2 fields', () => {
     });
 
     expect(result.success).toBe(false);
+  });
+});
+
+describe('ReflectionSchema', () => {
+  it('accepts did_not_follow as a distinct followedSequence execution signal', () => {
+    const result = ReflectionSchema.safeParse({
+      schemaVersion: '1.0',
+      sessionType: 'morning',
+      uid: 'user-1',
+      planId: 'plan-1',
+      date: '2026-06-27',
+      feltAccurate: 3,
+      followedSequence: 'did_not_follow',
+      createdAt: '2026-06-27T07:00:00.000Z',
+    });
+
+    expect(result.success).toBe(true);
   });
 });

@@ -212,7 +212,7 @@ export function TodayScreen() {
       return;
     }
 
-    const checkIn = checkInRepository.getLatestCheckIn();
+    const checkIn = checkInRepository.getTodayCheckIn();
     if (!checkIn) {
       setScreen({ tag: 'A' });
       return;

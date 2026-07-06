@@ -1,5 +1,5 @@
 const { AgentInputSchema } = require('../agent/AgentInputSchema');
-const { buildAgentInputPayload } = require('./PlanGenerationService');
+const { buildAgentInputPayload, generatePlan } = require('./PlanGenerationService');
 
 function collectStringValues(value, acc = []) {
   if (typeof value === 'string') {
@@ -83,5 +83,97 @@ describe('buildAgentInputPayload', () => {
 
     expect(collectStringValues(payload).filter(value => value.length > 40)).toEqual([]);
     expect(AgentInputSchema.safeParse(payload).success).toBe(true);
+  });
+});
+
+describe('generatePlan differentiation', () => {
+  const baseContext = {
+    schemaVersion: '1.0',
+    modelVersion: '1.0',
+    sessionType: 'morning',
+    interpretedAt: '2026-07-01T07:00:00.000Z',
+    physiologicalState: {
+      energy: 'MODERATE',
+      stress: 'MODERATE',
+      sleepQuality: 'ADEQUATE',
+      overallReadiness: 'MODERATE',
+    },
+    emotionalTone: 'CALM',
+    cognitiveLoad: 'MODERATE',
+    commitmentProfile: {
+      time: '09:00',
+      type: 'SOLO_DEEP_WORK',
+      leadTime: 60,
+      stakes: 'LOW',
+    },
+    weightCategory: 'PROFESSIONAL',
+    availableMinutes: 45,
+    flags: [],
+  };
+
+  const baseState = {
+    schemaVersion: '1.0',
+    modelVersion: '1.0',
+    sessionType: 'morning',
+    mode: 'STEADY_EXECUTION',
+    urgency: 'LOW',
+    capacity: 0.7,
+    confidence: 0.8,
+    pulseState: 'NORMAL',
+    availableWindow: 45,
+    firstBlockOverride: 'ground',
+    producedAt: '2026-07-01T07:00:00.000Z',
+  };
+
+  const baseProfile = {
+    uid: 'uid-1',
+    archetype: 'Architect',
+    wakeTarget: '07:00',
+    preferredDuration: 45,
+    complexityTolerance: 'simple',
+    pressureResponse: 'Push',
+    needsRationale: true,
+  };
+
+  it('produces meaningfully different plans for different archetype and operating-state inputs', () => {
+    const architectPlan = generatePlan({
+      context: baseContext,
+      state: baseState,
+      profile: baseProfile,
+      memorySummary: null,
+    });
+
+    const tideRecoveryPlan = generatePlan({
+      context: {
+        ...baseContext,
+        physiologicalState: {
+          energy: 'LOW',
+          stress: 'HIGH',
+          sleepQuality: 'POOR',
+          overallReadiness: 'CHALLENGED',
+        },
+        flags: ['LOW_ENERGY', 'POOR_SLEEP'],
+      },
+      state: {
+        ...baseState,
+        mode: 'RECOVERY',
+        urgency: 'MODERATE',
+        capacity: 0.25,
+        pulseState: 'HEAVY',
+        firstBlockOverride: 'ignite',
+      },
+      profile: {
+        ...baseProfile,
+        archetype: 'Tide',
+        pressureResponse: 'Pull',
+      },
+      memorySummary: null,
+    });
+
+    expect(architectPlan.planTitle).not.toBe(tideRecoveryPlan.planTitle);
+    expect(architectPlan.openingLine).not.toBe(tideRecoveryPlan.openingLine);
+    expect(architectPlan.mainSequence.map(step => step.title)).not.toEqual(
+      tideRecoveryPlan.mainSequence.map(step => step.title),
+    );
   });
 });

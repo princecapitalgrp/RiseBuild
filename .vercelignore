@@ -1,0 +1,15 @@
+node_modules
+ios/Pods
+ios/build
+ios/DerivedData
+ios/DerivedDataRelease
+.expo
+android/.gradle
+android/build
+dist
+build
+coverage
+*.log
+*.ipa
+*.xcarchive
+.DS_Store

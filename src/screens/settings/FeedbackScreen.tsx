@@ -56,14 +56,16 @@ export function FeedbackScreen() {
         style={[styles.submit, !canSubmit && styles.submitDisabled]}
         disabled={!canSubmit}
         onPress={() => {
-          feedbackRepository.saveFeedback({ category, message });
+          const record = feedbackRepository.saveFeedback({ category, message });
           localAnalyticsService.record('feedback_saved', {
             category,
             messageLength: message.trim().length,
+            delivery: record.delivery,
+            status: record.status,
           });
           Alert.alert(
-            'Feedback saved',
-            'Your note is stored on this device for TestFlight review.',
+            'Feedback saved on this device',
+            'It is not uploaded automatically. Share TestFlight notes separately if you want it reviewed outside this device.',
             [{ text: 'Done', onPress: () => router.back() }],
           );
         }}

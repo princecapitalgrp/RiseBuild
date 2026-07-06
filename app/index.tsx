@@ -3,16 +3,17 @@ import { View, Text, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { PaletteC } from '@/design/tokens';
 import { FontSize, FontWeight, LetterSpacing } from '@/design/typography';
-import { sessionRepository } from '@/repositories/SessionRepository';
 import { profileRepository } from '@/repositories/ProfileRepository';
 import { useStorageBoot } from '@/context/StorageBootContext';
 import { useAuth } from '@/context/AuthContext';
+import { accountIsolationService } from '@/services/AccountIsolationService';
+import { resolveRootRoute } from '@/navigation/rootRouting';
 
 /**
  * Root index — session detection gate.
  *
  * Routing logic (runs synchronously on mount — all reads are MMKV):
- *   authenticated     → UserProfile exists with onboardingCompleted=true → /(app)/(tabs)/today
+ *   authenticated     → UserProfile and OnboardingProfile exist with onboardingCompleted=true → /(app)/(tabs)/today
  *   pending_onboarding → draft session key present, no completed profile → /onboarding
  *                        (OnboardingFlow restores to auth gate via fast-forward)
  *   none              → no draft, no profile → /onboarding (fresh start)
@@ -27,17 +28,16 @@ export default function RootIndex() {
   useEffect(() => {
     if (boot.status !== 'ready' || isAuthLoading) return;
 
+    // Account isolation is synchronous; run it before profile reads so an
+    // account switch cannot route through stale data from the previous user.
+    accountIsolationService.enforceForUid(uid);
+
     // All reads are synchronous MMKV — no async needed
     const userProfile = profileRepository.getUserProfile();
+    const onboardingProfile = profileRepository.getOnboardingProfile();
+    const route = resolveRootRoute({ uid, userProfile, onboardingProfile });
 
-    if (userProfile?.onboardingCompleted === true) {
-      router.replace(uid ? '/(app)/(tabs)/today' : '/(auth)' as never);
-      return;
-    }
-
-    // Pending onboarding (or fresh start) — go to onboarding
-    // OnboardingFlow will restore mid-progress state if a draft exists
-    router.replace('/onboarding');
+    router.replace(route as never);
   }, [boot.status, isAuthLoading, router, uid]);
 
   if (boot.status === 'error') {

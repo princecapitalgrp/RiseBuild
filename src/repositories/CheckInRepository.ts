@@ -80,11 +80,20 @@ class CheckInRepository {
   }
 
   /**
+   * Returns today's validated check-in, or null.
+   * Prefer this for today's plan generation; CHECKIN_LATEST can be missing or
+   * stale if the app was interrupted between date-keyed writes and recovery.
+   */
+  getTodayCheckIn(): RawCheckIn | null {
+    return this.getCheckIn(todayKey());
+  }
+
+  /**
    * Returns true if a check-in record exists for today's date.
    * Used by TodayScreen to decide whether to show the plan or the "Begin" CTA.
    */
   hasCheckedInToday(): boolean {
-    return encryptedStorage.contains(dateKey(CHECKIN_HISTORY_PREFIX, todayKey()));
+    return this.getTodayCheckIn() !== null;
   }
 
   // ── Private helpers ─────────────────────────────────────────────────────────
