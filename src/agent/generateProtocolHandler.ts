@@ -91,9 +91,10 @@ export async function generateProtocolFromBody(body: unknown): Promise<Response>
 
     if (!anthropicResponse.ok) {
       const errorText = await anthropicResponse.text();
-      if (process.env.NODE_ENV !== 'production') {
-        console.warn('[Rise API] Anthropic error:', anthropicResponse.status, errorText);
-      }
+      // Logged unconditionally (all environments) — this is the literal Anthropic
+      // error body for a non-OK /v1/messages response, the primary signal for
+      // diagnosing production 400s. Must surface in Vercel function logs.
+      console.error('[Rise API] Anthropic error:', anthropicResponse.status, errorText);
       return jsonResponse(
         {
           error: 'AI generation failed',
@@ -116,9 +117,7 @@ export async function generateProtocolFromBody(body: unknown): Promise<Response>
 
     aiResponseText = textContent.text;
   } catch (err) {
-    if (process.env.NODE_ENV !== 'production') {
-      console.warn('[Rise API] Anthropic fetch error:', err);
-    }
+    console.error('[Rise API] Anthropic fetch error:', err);
     return jsonResponse(
       {
         error: 'Network error reaching AI service',
@@ -133,9 +132,7 @@ export async function generateProtocolFromBody(body: unknown): Promise<Response>
   try {
     planCandidate = parseAiJson(aiResponseText);
   } catch {
-    if (process.env.NODE_ENV !== 'production') {
-      console.warn('[Rise API] Failed to parse AI JSON response:', aiResponseText.slice(0, 200));
-    }
+    console.error('[Rise API] Failed to parse AI JSON response:', aiResponseText.slice(0, 200));
     return jsonResponse({ error: 'AI response was not valid JSON', fallback: true }, 500);
   }
 
@@ -152,9 +149,7 @@ export async function generateProtocolFromBody(body: unknown): Promise<Response>
 
   const planResult = OperatingPlanSchema.omit({ uid: true }).safeParse(candidateWithoutUid);
   if (!planResult.success) {
-    if (process.env.NODE_ENV !== 'production') {
-      console.warn('[Rise API] AI response failed schema validation:', planResult.error.flatten());
-    }
+    console.error('[Rise API] AI response failed schema validation:', planResult.error.flatten());
     return jsonResponse(
       { error: 'AI response failed schema validation', details: planResult.error.flatten(), fallback: true },
       500,
