@@ -32,6 +32,12 @@
           <string>com.googleusercontent.apps.404058225095-7nch2oalug9d5s18lan9b4uftnt7e05i</string>
         </array>
       </dict>
+      <dict>
+        <key>CFBundleURLSchemes</key>
+        <array>
+          <string>exp+rise-by-solis</string>
+        </array>
+      </dict>
     </array>
     <key>CFBundleVersion</key>
     <string>1</string>
