@@ -72,6 +72,21 @@ export async function generateProtocolFromBody(body: unknown): Promise<Response>
   const req = parsed.data;
   const userMessage = `Generate one ${req.available_window}-minute morning protocol for ${req.archetype} in ${req.operating_mode}. Return JSON only.`;
 
+  // Unconditional, server-side-only key diagnostics (all environments). Reports
+  // presence per env var name (never the value), plus the length and first 7
+  // chars ("sk-ant-") of whichever key is actually used — enough to confirm the
+  // key looks real without ever logging the secret.
+  console.error(
+    '[Rise API] Anthropic key check:',
+    JSON.stringify({
+      ANTHROPIC_API_KEY: Boolean(process.env.ANTHROPIC_API_KEY),
+      ANTHROPIC: Boolean(process.env.ANTHROPIC),
+      anthropicbumba: Boolean(process.env.anthropicbumba),
+      usedLength: apiKey.length,
+      usedPrefix: apiKey.slice(0, 7),
+    }),
+  );
+
   let aiResponseText: string;
   try {
     const anthropicResponse = await fetch('https://api.anthropic.com/v1/messages', {
