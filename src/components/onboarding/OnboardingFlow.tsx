@@ -12,7 +12,7 @@
  * (free text, with the keyboard-dismiss fix). BedTime/WakeTime are dedicated time inputs.
  */
 
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useMachine } from '@xstate/react';
 import { createActor } from 'xstate';
@@ -31,6 +31,7 @@ import { BedTimeStep } from './steps/BedTimeStep';
 import { WakeTimeStep } from './steps/WakeTimeStep';
 import { ArchetypeRevealScreen } from '../../screens/onboarding/ArchetypeRevealScreen';
 import { AuthGateScreen } from '../../screens/onboarding/AuthGateScreen';
+import { ResumeOnboardingScreen } from '../../screens/onboarding/ResumeOnboardingScreen';
 import { sessionRepository } from '../../repositories/SessionRepository';
 import type { OnboardingProfile } from '../../../domain/types';
 import { PaletteB } from '../../design/tokens';
@@ -101,11 +102,56 @@ interface OnboardingFlowProps {
   onComplete?: () => void;
 }
 
+type ResumeDecision = 'continue' | 'fresh';
+
+/**
+ * Root of OnboardingFlow. Resolves whether a pending draft should be silently
+ * treated as fresh (none present, or stale >24h — see isDraftStale()), or
+ * needs an explicit user decision via ResumeOnboardingScreen before anything
+ * touches the saved draft/step index. Only once a decision is known does the
+ * real question flow (OnboardingQuestionsFlow) mount — this avoids ever
+ * creating the xstate machine with draft-derived input before the user has
+ * actually agreed to resume it.
+ */
 export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
+  const [decision, setDecision] = useState<ResumeDecision | null>(() => {
+    const hasPending = sessionRepository.hasPendingOnboarding();
+    if (!hasPending) return 'fresh';
+
+    if (sessionRepository.isDraftStale()) {
+      // Abandoned — clear silently, no interstitial, treat as brand new.
+      sessionRepository.clearDraftSession();
+      return 'fresh';
+    }
+
+    return null; // pending and not stale — ask the user
+  });
+
+  if (decision === null) {
+    return (
+      <ResumeOnboardingScreen
+        savedAt={sessionRepository.getDraftSavedAt()}
+        onContinue={() => setDecision('continue')}
+        onStartFresh={() => {
+          sessionRepository.clearDraftSession();
+          setDecision('fresh');
+        }}
+      />
+    );
+  }
+
+  return <OnboardingQuestionsFlow decision={decision} onComplete={onComplete} />;
+}
+
+interface OnboardingQuestionsFlowProps {
+  decision: ResumeDecision;
+  onComplete?: () => void;
+}
+
+function OnboardingQuestionsFlow({ decision, onComplete }: OnboardingQuestionsFlowProps) {
 
   const { restoredSnapshot, initialInput } = useMemo(() => {
-    const hasPending = sessionRepository.hasPendingOnboarding();
-    if (!hasPending) {
+    if (decision !== 'continue') {
       return { restoredSnapshot: undefined, initialInput: {} as Partial<OnboardingProfile> };
     }
 
@@ -128,7 +174,7 @@ export function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     tempActor.stop();
 
     return { restoredSnapshot: snapshot, initialInput: savedDraft };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps — intentionally mount-only
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps — intentionally mount-only; this component only mounts once `decision` is already resolved
 
   const [state, send] = useMachine(onboardingMachine, {
     input: initialInput,

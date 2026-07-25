@@ -21,6 +21,7 @@
 import { encryptedStorage } from '../storage/mmkv';
 import {
   CONSENT_TIMESTAMP,
+  ONBOARDING_DRAFT_SAVED_AT,
   ONBOARDING_DRAFT_SESSION,
   ONBOARDING_DRAFT_STEP_INDEX,
   ONBOARDING_DRAFT_THE_WEIGHT,
@@ -34,6 +35,11 @@ import { profileRepository } from './ProfileRepository';
 import { memoryRepository } from './MemoryRepository';
 import { planRepository } from './PlanRepository';
 import type { OnboardingProfile, WakeState } from '../../domain/types';
+
+// ─── Constants ──────────────────────────────────────────────────────────────
+
+/** A saved draft older than this is treated as abandoned. See isDraftStale(). */
+const DRAFT_STALE_MS = 24 * 60 * 60 * 1000;
 
 // ─── Repository ───────────────────────────────────────────────────────────────
 
@@ -93,24 +99,55 @@ class SessionRepository {
 
   /**
    * Persists a partial OnboardingProfile after each onboarding step completes.
-   * Called after every step — synchronous and fast.
+   * Called after every step — synchronous and fast. Also stamps
+   * ONBOARDING_DRAFT_SAVED_AT so isDraftStale() can detect an abandoned draft.
    */
   saveDraftSession(partial: Partial<OnboardingProfile>): void {
     encryptedStorage.set(ONBOARDING_DRAFT_SESSION, JSON.stringify(partial));
+    encryptedStorage.set(ONBOARDING_DRAFT_SAVED_AT, new Date().toISOString());
   }
 
   /**
-   * Removes both draft keys on successful auth completion.
-   * Called once the full OnboardingProfile has been committed and the user
-   * is authenticated. Clears ONBOARDING_DRAFT_SESSION,
-   * ONBOARDING_DRAFT_THE_WEIGHT, and ONBOARDING_DRAFT_STEP_INDEX together
+   * Removes all draft keys on successful auth completion, OR when the user
+   * explicitly chooses "start fresh" at the resume-onboarding interstitial, OR
+   * when a draft is auto-detected as stale (see isDraftStale()). Clears
+   * ONBOARDING_DRAFT_SESSION, ONBOARDING_DRAFT_THE_WEIGHT,
+   * ONBOARDING_DRAFT_STEP_INDEX, and ONBOARDING_DRAFT_SAVED_AT together
    * — they must always be cleared atomically.
    */
   clearDraftSession(): void {
     encryptedStorage.delete(ONBOARDING_DRAFT_SESSION);
     encryptedStorage.delete(ONBOARDING_DRAFT_THE_WEIGHT);
     encryptedStorage.delete(ONBOARDING_DRAFT_STEP_INDEX);
+    encryptedStorage.delete(ONBOARDING_DRAFT_SAVED_AT);
     encryptedStorage.delete(CONSENT_TIMESTAMP);
+  }
+
+  /**
+   * Returns the ISO timestamp of the last saveDraftSession() call, or null if
+   * no draft has been saved yet (or it predates this field being introduced).
+   */
+  getDraftSavedAt(): string | null {
+    return encryptedStorage.getString(ONBOARDING_DRAFT_SAVED_AT) ?? null;
+  }
+
+  /**
+   * Returns true if the draft was last saved more than 24 hours ago — treated
+   * as abandoned so it can be auto-cleared instead of offered for resume.
+   *
+   * A draft with no recorded timestamp (saved by a build before this field
+   * existed) is deliberately NOT treated as stale — there isn't enough
+   * information to silently discard it, so it falls through to the resume
+   * interstitial instead of being auto-cleared without asking.
+   */
+  isDraftStale(): boolean {
+    const savedAt = this.getDraftSavedAt();
+    if (savedAt === null) return false;
+
+    const savedTime = new Date(savedAt).getTime();
+    if (Number.isNaN(savedTime)) return false;
+
+    return Date.now() - savedTime > DRAFT_STALE_MS;
   }
 
   // ── Consent timestamp ───────────────────────────────────────────────────────

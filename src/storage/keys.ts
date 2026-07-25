@@ -23,6 +23,10 @@ export const MMKV_KEYS = {
   ONBOARDING_DRAFT_THE_WEIGHT:  'solis.onboarding.draft.the_weight',
   ONBOARDING_DRAFT_SESSION:     'solis.onboarding.draft.session',
   ONBOARDING_DRAFT_STEP_INDEX:  'solis.onboarding.draft.step_index',
+  // Written every time saveDraftSession() runs. Used to detect an abandoned
+  // draft (>24h untouched) so it can be treated as stale instead of silently
+  // resumed. See SessionRepository.isDraftStale().
+  ONBOARDING_DRAFT_SAVED_AT:    'solis.onboarding.draft.saved_at',
 
   // ── Consent ────────────────────────────────────────────────────────────────
   // Temporary key written by ConsentScreen on "I understand and agree".
@@ -101,6 +105,7 @@ export const {
   ONBOARDING_DRAFT_THE_WEIGHT,
   ONBOARDING_DRAFT_SESSION,
   ONBOARDING_DRAFT_STEP_INDEX,
+  ONBOARDING_DRAFT_SAVED_AT,
   CONSENT_TIMESTAMP,
   PROFILE_ONBOARDING,
   PROFILE_USER,

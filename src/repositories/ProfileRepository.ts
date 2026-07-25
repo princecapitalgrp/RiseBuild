@@ -6,7 +6,6 @@
  * Responsibilities:
  *   - OnboardingProfile: read, write, validate
  *   - UserProfile: read, write, validate
- *   - TheWeight draft: read, write, clear (synchronous fast path)
  *
  * Architecture constraints:
  *   - Never imports @react-native-firebase. No Firestore access.
@@ -18,7 +17,6 @@
 
 import { encryptedStorage } from '../storage/mmkv';
 import {
-  ONBOARDING_DRAFT_THE_WEIGHT,
   PROFILE_ONBOARDING,
   PROFILE_USER,
 } from '../storage/keys';
@@ -94,36 +92,6 @@ class ProfileRepository {
 
   clearOnboardingProfile(): void {
     encryptedStorage.delete(PROFILE_ONBOARDING);
-  }
-
-  // ── TheWeight draft ─────────────────────────────────────────────────────────
-  // Called on every keystroke during onboarding. Must be synchronous and fast.
-  // No validation — raw string, device-only. The draft is migrated to
-  // OnboardingProfile.theWeight on onboarding completion, then cleared.
-
-  /**
-   * Returns the in-progress TheWeight draft text, or null if none exists.
-   * Called on TheWeight step mount to restore mid-entry state.
-   */
-  getDraftWeight(): string | null {
-    return encryptedStorage.getString(ONBOARDING_DRAFT_THE_WEIGHT) ?? null;
-  }
-
-  /**
-   * Persists the in-progress TheWeight draft text.
-   * Synchronous. Called with debounce (800ms) on every keystroke.
-   * No validation — raw user text is stored as-is.
-   */
-  saveDraftWeight(text: string): void {
-    encryptedStorage.set(ONBOARDING_DRAFT_THE_WEIGHT, text);
-  }
-
-  /**
-   * Removes the TheWeight draft key.
-   * Called after draft is migrated to OnboardingProfile on completion.
-   */
-  clearDraftWeight(): void {
-    encryptedStorage.delete(ONBOARDING_DRAFT_THE_WEIGHT);
   }
 
   // ── UserProfile ─────────────────────────────────────────────────────────────
