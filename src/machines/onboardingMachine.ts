@@ -143,6 +143,23 @@ export const onboardingMachine = setup({
     saveOnboardingComplete: assign(({ context, event }) => {
       if (event.type !== 'AUTH_COMPLETE') return {};
       const now = new Date().toISOString();
+
+      // A committed OnboardingProfile may already exist for this uid — e.g.
+      // the user signed out and re-ran onboarding with the same email, then
+      // hit auth/email-already-in-use and signed back into their existing
+      // account (accountIsolationService.enforceForUid in handlePostAuth has
+      // already switched the active namespace to this uid by the time this
+      // action runs). Preserve that record as-is rather than overwriting it
+      // with this session's fresh answers — no merge, no recompute. Session
+      // bookkeeping (draft cleanup, first-session stamp) still needs to run
+      // either way.
+      const existingProfile = profileRepository.getOnboardingProfile();
+      if (existingProfile) {
+        sessionRepository.clearDraftSession();
+        sessionRepository.recordFirstSessionIfNeeded();
+        return { uid: event.uid, updatedAt: now };
+      }
+
       const profile: OnboardingProfile = {
         schemaVersion: '2.0',
         uid: event.uid,

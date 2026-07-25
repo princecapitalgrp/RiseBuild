@@ -50,6 +50,13 @@ import type { AuthProvider, OnboardingProfile, UserProfile } from '../../../doma
 // ─── Post-auth profile setup ──────────────────────────────────────────────────
 // Called once per successful auth. Creates UserProfile, resolves cohortId,
 // clears onboarding draft, and stamps the first session date.
+//
+// If a UserProfile already exists for this uid (a returning user re-authing —
+// e.g. the same-device-purged-return flow, or the auth/email-already-in-use
+// → sign-in branch in this screen), this is NOT a fresh account: preserve
+// subscriptionTier and createdAt from the existing record, and merge (not
+// replace) providers, so a returning user's subscription and account age
+// aren't silently reset by re-running onboarding's auth step.
 
 export async function handlePostAuth(
   uid: string,
@@ -61,17 +68,24 @@ export async function handlePostAuth(
   accountIsolationService.enforceForUid(uid);
 
   const cohortId = resolveCohortId();
+  const existingProfile = profileRepository.getUserProfile();
+
+  const providers: AuthProvider[] = existingProfile
+    ? existingProfile.providers.includes(provider)
+      ? existingProfile.providers
+      : [...existingProfile.providers, provider]
+    : [provider];
 
   const profile: UserProfile = {
     schemaVersion: '1.0',
     uid,
     email: email ?? undefined,
-    providers: [provider],
+    providers,
     onboardingCompleted: true,
     onboardingCompletedAt: new Date().toISOString(),
-    subscriptionTier: 'free',
+    subscriptionTier: existingProfile?.subscriptionTier ?? 'free',
     cohortId,
-    createdAt: new Date().toISOString(),
+    createdAt: existingProfile?.createdAt ?? new Date().toISOString(),
   };
 
   profileRepository.saveUserProfile(profile);
