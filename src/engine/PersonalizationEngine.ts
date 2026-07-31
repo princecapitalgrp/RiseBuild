@@ -179,14 +179,15 @@ async function generatePlanViaAI(
   let json: unknown;
   try {
     json = await response.json();
-  } catch {
+  } catch (err) {
     recordProtocolGenerationDiagnostic({
       source: 'rule-based',
       reason: 'ai-route-invalid-json',
     });
-    if (__DEV__) {
-      console.warn('[Rise] PersonalizationEngine: AI route response was not valid JSON — using fallback');
-    }
+    console.error(
+      '[Rise] PersonalizationEngine: AI route response was not valid JSON — using fallback',
+      err instanceof Error ? err.message : String(err),
+    );
     return null;
   }
 
@@ -197,9 +198,7 @@ async function generatePlanViaAI(
       source: 'rule-based',
       reason: 'ai-route-missing-plan',
     });
-    if (__DEV__) {
-      console.warn('[Rise] PersonalizationEngine: AI route response missing plan field — using fallback');
-    }
+    console.error('[Rise] PersonalizationEngine: AI route response missing plan field — using fallback', JSON.stringify(envelope));
     return null;
   }
 
@@ -218,9 +217,10 @@ async function generatePlanViaAI(
       reason: 'ai-plan-schema-validation-failed',
       details: validated.error.flatten(),
     });
-    if (__DEV__) {
-      console.warn('[Rise] PersonalizationEngine: AI plan failed schema validation — using fallback:', validated.error.flatten());
-    }
+    console.error(
+      '[Rise] PersonalizationEngine: AI plan failed schema validation — using fallback:',
+      JSON.stringify(validated.error.flatten()),
+    );
     return null;
   }
 
