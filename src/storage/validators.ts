@@ -461,11 +461,15 @@ export const UserProfileSchema = z.object({
  * Returns the typed value on success.
  * Returns null on failure — callers must handle null as a missing/corrupted record.
  * Never throws in production.
- * In development, logs the key and structured error to the console.
+ * Logs the key and structured Zod error unconditionally (all environments) — a
+ * validation failure here means a caller's "does this record exist" check
+ * (e.g. getOnboardingProfile()) silently reads as "missing" even when real
+ * data is present but no longer matches the current schema. That must be
+ * visible in production logs, not just __DEV__.
  *
  * @param schema  The Zod schema to validate against
  * @param data    The raw value from MMKV (typically the result of JSON.parse)
- * @param key     The MMKV key string — included in dev warnings for traceability
+ * @param key     The MMKV key string — included in the error for traceability
  *
  * @example
  * const raw = encryptedStorage.getString(PROFILE_ONBOARDING);
@@ -480,12 +484,10 @@ export function validateAndParse<T>(
   const result = schema.safeParse(data);
 
   if (!result.success) {
-    if (__DEV__) {
-      console.warn(
-        `[Rise] Storage validation failed for key "${key}":`,
-        result.error.flatten()
-      );
-    }
+    console.error(
+      `[Rise] Storage validation failed for key "${key}":`,
+      JSON.stringify(result.error.flatten())
+    );
     return null;
   }
 

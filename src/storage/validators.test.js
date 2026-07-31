@@ -1,4 +1,4 @@
-const { OnboardingProfileSchema, ReflectionSchema, WeightProfileSchema } = require('./validators');
+const { OnboardingProfileSchema, ReflectionSchema, WeightProfileSchema, validateAndParse } = require('./validators');
 
 describe('WeightProfileSchema', () => {
   const item = {
@@ -110,5 +110,46 @@ describe('ReflectionSchema', () => {
     });
 
     expect(result.success).toBe(true);
+  });
+});
+
+describe('validateAndParse — unconditional failure logging', () => {
+  it('logs the key and structured Zod error via console.error regardless of __DEV__', () => {
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = validateAndParse(
+      OnboardingProfileSchema,
+      { schemaVersion: '2.0' }, // missing every other required field
+      'solis.profile.onboarding',
+    );
+
+    expect(result).toBeNull();
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    const [message, payload] = errorSpy.mock.calls[0];
+    expect(message).toContain('Storage validation failed for key "solis.profile.onboarding"');
+    expect(payload).toContain('fieldErrors');
+
+    errorSpy.mockRestore();
+  });
+
+  it('does not log anything on successful validation', () => {
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const item = { domain: 'work', horizon: 'near', valence: 'mixed' };
+
+    const result = validateAndParse(
+      WeightProfileSchema,
+      {
+        domains: ['work', 'money', 'home'],
+        domainCount: 3,
+        primary: item,
+        heaviest: { ...item, domain: 'money', valence: 'dread' },
+        loadShape: 'moderate',
+      },
+      'irrelevant-key',
+    );
+
+    expect(result).not.toBeNull();
+    expect(errorSpy).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
   });
 });
