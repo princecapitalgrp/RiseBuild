@@ -141,6 +141,19 @@ export function clearAccountNamespace(uid: string): void {
 }
 
 /**
+ * Debug-only raw read, bypassing the active-uid scoping wrapper.
+ *
+ * encryptedStorage.getAllKeys() returns fully-scoped keys exactly as stored
+ * (e.g. "solis.user.<uid>.solis.profile.onboarding") — passing one of those
+ * back into encryptedStorage.getString() would scope it a second time and
+ * silently miss. This reads a raw key exactly as returned by getAllKeys(),
+ * for on-device storage verification. Never call with a logical/unscoped key.
+ */
+export function debugGetRawValue(rawKey: string): string | undefined {
+  return rawEncryptedStorage.getString(rawKey);
+}
+
+/**
  * Returns true once initializeStorage() has resolved successfully.
  * Repositories may check this during bootstrap; outside of that, rely on
  * the architectural guarantee that initializeStorage() completes before

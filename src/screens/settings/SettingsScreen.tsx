@@ -28,6 +28,7 @@ import { Colors } from '../../design/tokens';
 import { profileRepository } from '../../repositories/ProfileRepository';
 import { notificationService } from '../../services/NotificationService';
 import { erasureService } from '../../services/ErasureService';
+import { encryptedStorage, debugGetRawValue } from '../../storage/mmkv';
 import Constants from 'expo-constants';
 import { PRIVACY_POLICY_URL } from '../../constants/urls';
 
@@ -129,6 +130,19 @@ export function SettingsScreen({ onSignOut, onDeleteAccount, onFeedback }: Setti
     notificationService.getStoredPermissionState()
   );
   const [deletingAccount, setDeletingAccount] = useState(false);
+  const [dumpedKeys, setDumpedKeys] = useState<string[] | null>(null);
+
+  const handleDumpMmkvKeys = useCallback(() => {
+    const keys = encryptedStorage.getAllKeys().sort();
+    console.log('[Rise][debug] MMKV keys (', keys.length, '):', keys);
+    setDumpedKeys(keys);
+  }, []);
+
+  const handleInspectKey = useCallback((rawKey: string) => {
+    const value = debugGetRawValue(rawKey);
+    console.log('[Rise][debug] MMKV value for', rawKey, ':', value);
+    Alert.alert(rawKey, value ?? '(no string value — may be non-string or missing)');
+  }, []);
 
   // Account identifier display
   const accountLabel = userProfile?.email
@@ -216,6 +230,12 @@ export function SettingsScreen({ onSignOut, onDeleteAccount, onFeedback }: Setti
   // ── Render ─────────────────────────────────────────────────────────────────
 
   const appVersion = Constants.expoConfig?.version ?? '—';
+  // Read-only build diagnostics — lets you confirm which commit is actually
+  // installed on-device instead of inferring it. gitCommitHash is injected by
+  // app.config.js at build/prebuild time; the env var is read as-is (raw
+  // string, not the derived boolean) so an unexpected value is visible too.
+  const gitCommitHash = (Constants.expoConfig?.extra?.gitCommitHash as string | undefined) ?? 'unknown';
+  const aiProtocolsEnvValue = process.env.EXPO_PUBLIC_ENABLE_AI_PROTOCOLS ?? '(unset)';
 
   return (
     <ScrollView
@@ -285,7 +305,24 @@ export function SettingsScreen({ onSignOut, onDeleteAccount, onFeedback }: Setti
       <View style={styles.section}>
         <SettingsRow label="Rise by Solis" />
         <SettingsRow label={`Version ${appVersion}`} />
+        <SettingsRow label={`Build ${gitCommitHash}`} disabled />
+        <SettingsRow label={`AI protocols: ${aiProtocolsEnvValue}`} disabled />
       </View>
+
+      {/* Debug — __DEV__ only. Lists actual on-device MMKV keys (fully scoped,
+          e.g. "solis.user.<uid>.solis.profile.onboarding") so storage can be
+          verified directly instead of inferred from app behavior. */}
+      {__DEV__ && (
+        <>
+          <SectionHeader title="Debug" />
+          <View style={styles.section}>
+            <SettingsRow label="Dump MMKV keys" onPress={handleDumpMmkvKeys} />
+            {dumpedKeys?.map(key => (
+              <SettingsRow key={key} label={key} onPress={() => handleInspectKey(key)} />
+            ))}
+          </View>
+        </>
+      )}
 
       <View style={styles.bottomSpacer} />
     </ScrollView>
