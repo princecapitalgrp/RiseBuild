@@ -306,6 +306,10 @@ export async function initializeStorage(): Promise<void> {
   try {
     rawEncryptedStorage = openEncryptedStorage(storageId, key);
   } catch (err) {
+    console.error(
+      '[Rise] STORAGE ROTATED — previous encrypted store was unreadable, all local data has been reset for this device. Original error:',
+      err
+    );
     if (__DEV__) {
       console.warn('[Rise] Existing encrypted local storage could not open:', err);
     }
