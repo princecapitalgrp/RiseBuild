@@ -163,4 +163,39 @@ describe('NotificationService attribution', () => {
 
     expect(notificationService.wasSessionPromptedByNotification('2026-06-23')).toBe(false);
   });
+
+  it('logs unconditionally when scheduleMorningNotification fails', async () => {
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const boomError = new Error('boom');
+    mockNotificationApi.scheduleNotificationAsync.mockRejectedValue(boomError);
+
+    await expect(notificationService.scheduleMorningNotification('08:15')).resolves.not.toThrow();
+
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      '[Rise] NotificationService: scheduleMorningNotification failed:',
+      boomError,
+    );
+
+    consoleErrorSpy.mockRestore();
+  });
+
+  it('logs unconditionally when the attribution log is unparseable', () => {
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    encryptedStorage.getString.mockImplementation((key) => (
+      key === ATTRIBUTION_KEY ? '{not valid json' : undefined
+    ));
+
+    notificationService.recordNotificationTap({
+      notification: {
+        date: new Date('2026-06-23T06:55:00.000Z').getTime(),
+        request: { identifier: 'solis.morning.wake' },
+      },
+    });
+
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      `[Rise] NotificationService: failed to JSON.parse key "${ATTRIBUTION_KEY}"`,
+    );
+
+    consoleErrorSpy.mockRestore();
+  });
 });

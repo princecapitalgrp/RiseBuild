@@ -47,9 +47,7 @@ export function configureGoogleSignIn(): boolean {
     googleSignInConfigured = true;
     return true;
   } catch (err) {
-    if (__DEV__) {
-      console.warn('[Rise] Google Sign-In is not configured for this build:', err);
-    }
+    console.error('[Rise] Google Sign-In is not configured for this build:', err);
     return false;
   }
 }

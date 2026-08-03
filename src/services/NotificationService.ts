@@ -9,7 +9,7 @@
  *   { "plugins": ["expo-notifications"] }
  *
  * Until the package is installed, all methods return safe defaults and
- * log warnings in __DEV__. The runtime check (_getNotifications) prevents crashes.
+ * log errors unconditionally. The runtime check (_getNotifications) prevents crashes.
  *
  * Privacy:
  *   - Morning notification body is intentionally empty — no personal content
@@ -139,7 +139,7 @@ class NotificationService {
   async requestPermissions(): Promise<boolean> {
     const Notifications = _getNotifications();
     if (!Notifications) {
-      if (__DEV__) console.warn('[Rise] NotificationService: expo-notifications not installed');
+      console.error('[Rise] NotificationService: expo-notifications not installed');
       return false;
     }
 
@@ -148,7 +148,7 @@ class NotificationService {
       encryptedStorage.set(NOTIFICATION_PERMISSION, granted);
       return granted;
     } catch (err) {
-      if (__DEV__) console.warn('[Rise] NotificationService: requestPermissions failed:', err);
+      console.error('[Rise] NotificationService: requestPermissions failed:', err);
       return false;
     }
   }
@@ -233,7 +233,7 @@ class NotificationService {
       encryptedStorage.set(NOTIFICATION_PERMISSION, true);
       return true;
     } catch (err) {
-      if (__DEV__) console.warn('[Rise] NotificationService: scheduleMorningNotification failed:', err);
+      console.error('[Rise] NotificationService: scheduleMorningNotification failed:', err);
       return false;
     }
   }
@@ -274,7 +274,7 @@ class NotificationService {
       });
       this._recordScheduledNotification('solis.morning.day2', day2.toISOString());
     } catch (err) {
-      if (__DEV__) console.warn('[Rise] NotificationService: scheduleDay2Notification failed:', err);
+      console.error('[Rise] NotificationService: scheduleDay2Notification failed:', err);
     }
   }
 
@@ -313,7 +313,7 @@ class NotificationService {
         new Date(Date.now() + minutesFromNow * 60 * 1000).toISOString(),
       );
     } catch (err) {
-      if (__DEV__) console.warn('[Rise] NotificationService: scheduleAdaptiveReset failed:', err);
+      console.error('[Rise] NotificationService: scheduleAdaptiveReset failed:', err);
     }
   }
 
@@ -339,7 +339,7 @@ class NotificationService {
       await Notifications.cancelAllScheduledNotificationsAsync();
       encryptedStorage.set(NOTIFICATION_PERMISSION, false);
     } catch (err) {
-      if (__DEV__) console.warn('[Rise] NotificationService: cancelAll failed:', err);
+      console.error('[Rise] NotificationService: cancelAll failed:', err);
     }
   }
 
@@ -351,7 +351,7 @@ class NotificationService {
       const scheduled = await Notifications.getAllScheduledNotificationsAsync();
       return scheduled.map(item => item.identifier);
     } catch (err) {
-      if (__DEV__) console.warn('[Rise] NotificationService: get scheduled notifications failed:', err);
+      console.error('[Rise] NotificationService: get scheduled notifications failed:', err);
       return [];
     }
   }
@@ -435,9 +435,7 @@ class NotificationService {
         taps: Array.isArray(parsed.taps) ? parsed.taps : [],
       };
     } catch {
-      if (__DEV__) {
-        console.warn(`[Rise] NotificationService: failed to JSON.parse key "${NOTIFICATION_ATTRIBUTION}"`);
-      }
+      console.error(`[Rise] NotificationService: failed to JSON.parse key "${NOTIFICATION_ATTRIBUTION}"`);
       return { scheduled: [], taps: [] };
     }
   }
@@ -478,7 +476,7 @@ class NotificationService {
       minute < 0 ||
       minute > 59
     ) {
-      if (__DEV__) console.warn('[Rise] NotificationService: invalid wakeTarget format:', wakeTarget);
+      console.error('[Rise] NotificationService: invalid wakeTarget format:', wakeTarget);
       return null;
     }
 

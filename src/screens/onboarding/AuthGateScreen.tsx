@@ -103,9 +103,7 @@ export async function handlePostAuth(
         await notificationService.reconcile(profile, onboardingContext as OnboardingProfile);
       }
     } catch (err) {
-      if (__DEV__) {
-        console.warn('[Rise] Failed to schedule morning notification after onboarding:', err);
-      }
+      console.error('[Rise] Failed to schedule morning notification after onboarding:', err);
     }
   }
 
@@ -250,12 +248,10 @@ export function AuthGateScreen({
 
       await handlePostAuth(uid, 'email', trimmedEmail, context, onAuthComplete);
     } catch (err: any) {
-      if (__DEV__) {
-        console.warn('[Rise] Email auth failed:', {
-          code: err?.code,
-          message: err?.message,
-        });
-      }
+      console.error('[Rise] Email auth failed:', {
+        code: err?.code,
+        message: err?.message,
+      });
       const msg = friendlyError(err?.code ?? err?.message);
       setLocalError(msg || 'Sign in failed. Please try again.');
     } finally {

@@ -115,9 +115,7 @@ function NotificationResponseRouter() {
         if (!cancelled) routeNotificationResponse(response);
       })
       .catch((err: unknown) => {
-        if (__DEV__) {
-          console.warn('[Rise] Initial notification response routing failed:', err);
-        }
+        console.error('[Rise] Initial notification response routing failed:', err);
       });
 
     const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
@@ -138,9 +136,7 @@ function NotificationResponseRouter() {
     if (!userProfile || !onboardingProfile) return;
 
     notificationService.reconcile(userProfile, onboardingProfile).catch((err: unknown) => {
-      if (__DEV__) {
-        console.warn('[Rise] Notification reconciliation failed:', err);
-      }
+      console.error('[Rise] Notification reconciliation failed:', err);
     });
   }, [boot.status, isLoading, uid]);
 
