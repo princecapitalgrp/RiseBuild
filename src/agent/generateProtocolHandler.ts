@@ -52,9 +52,7 @@ export function getAnthropicApiKey(): string | null {
 export async function generateProtocolFromBody(body: unknown): Promise<Response> {
   const parsed = AgentInputSchema.safeParse(body);
   if (!parsed.success) {
-    if (process.env.NODE_ENV !== 'production') {
-      console.warn('[Rise API] generate-protocol: validation failed', parsed.error.flatten());
-    }
+    console.error('[Rise API] generate-protocol: validation failed', parsed.error.flatten());
     return jsonResponse(
       { error: 'Request validation failed', details: parsed.error.flatten() },
       400,

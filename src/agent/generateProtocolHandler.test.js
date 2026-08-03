@@ -1,4 +1,8 @@
-const { getAnthropicApiKey, normalizeEnumDrift } = require('./generateProtocolHandler');
+const {
+  getAnthropicApiKey,
+  normalizeEnumDrift,
+  generateProtocolFromBody,
+} = require('./generateProtocolHandler');
 
 describe('getAnthropicApiKey', () => {
   const originalEnv = process.env;
@@ -25,6 +29,22 @@ describe('getAnthropicApiKey', () => {
     process.env.anthropicbumba = 'legacy-vercel-key';
 
     expect(getAnthropicApiKey()).toBe('legacy-vercel-key');
+  });
+});
+
+describe('generateProtocolFromBody validation failure logging', () => {
+  it('logs unconditionally when the request body fails schema validation', async () => {
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    const response = await generateProtocolFromBody({});
+
+    expect(response.status).toBe(400);
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      '[Rise API] generate-protocol: validation failed',
+      expect.any(Object),
+    );
+
+    consoleErrorSpy.mockRestore();
   });
 });
 

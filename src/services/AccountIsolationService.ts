@@ -31,9 +31,7 @@ class AccountIsolationService {
     try {
       clearAccountNamespace(uid);
     } catch (err) {
-      if (__DEV__) {
-        console.warn('[Rise] AccountIsolation: namespace clear failed:', err);
-      }
+      console.error('[Rise] AccountIsolation: namespace clear failed:', err);
     }
     void notificationService.cancelAll().catch(() => {});
   }

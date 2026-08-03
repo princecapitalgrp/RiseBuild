@@ -97,4 +97,47 @@ describe('memoryEngine reliableFirstMoves', () => {
     const saved = memoryRepository.saveMemorySummary.mock.calls[0][0];
     expect(saved.reliableFirstMoves).toEqual(['ground']);
   });
+
+  it('logs unconditionally when the update fails', () => {
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const boomError = new Error('boom');
+    memoryRepository.getMemorySummary.mockImplementation(() => {
+      throw boomError;
+    });
+
+    memoryEngine.update(
+      {
+        schemaVersion: '1.0',
+        sessionType: 'morning',
+        uid: 'user-1',
+        planId: '2026-06-22:morning',
+        date: '2026-06-22',
+        feltAccurate: 4,
+        followedSequence: 'followed',
+        createdAt: '2026-06-22T07:30:00.000Z',
+      },
+      {
+        schemaVersion: '1.0',
+        sessionType: 'morning',
+        date: '2026-06-22',
+        planId: '2026-06-22:morning',
+        morning_intention: null,
+        blocksCompleted: 1,
+        blocksSkipped: 0,
+        totalBlocks: 2,
+        sessionCompleted: true,
+        events: [],
+        blockEvents: [],
+      },
+      { uid: 'user-1' },
+    );
+
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      '[Rise] MemoryEngine: update failed silently:',
+      boomError,
+    );
+    expect(memoryRepository.saveMemorySummary).not.toHaveBeenCalled();
+
+    consoleErrorSpy.mockRestore();
+  });
 });

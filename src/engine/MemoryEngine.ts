@@ -259,9 +259,7 @@ export const memoryEngine = {
 
       memoryRepository.saveMemorySummary(updated);
     } catch (err) {
-      if (__DEV__) {
-        console.warn('[Rise] MemoryEngine: update failed silently:', err);
-      }
+      console.error('[Rise] MemoryEngine: update failed silently:', err);
     }
   },
 };

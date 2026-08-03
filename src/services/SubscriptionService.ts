@@ -80,13 +80,13 @@ class SubscriptionService {
   async initialize(): Promise<void> {
     const Purchases = _getPurchases();
     if (!Purchases) {
-      if (__DEV__) console.warn('[Rise] SubscriptionService: react-native-purchases not installed');
+      console.error('[Rise] SubscriptionService: react-native-purchases not installed');
       return;
     }
 
     const apiKey = process.env.EXPO_PUBLIC_REVENUECAT_API_KEY ?? '';
     if (!apiKey) {
-      if (__DEV__) console.warn('[Rise] SubscriptionService: EXPO_PUBLIC_REVENUECAT_API_KEY not set');
+      console.error('[Rise] SubscriptionService: EXPO_PUBLIC_REVENUECAT_API_KEY not set');
       return;
     }
 
@@ -104,7 +104,7 @@ class SubscriptionService {
     try {
       await Purchases.default.logIn(uid);
     } catch (err) {
-      if (__DEV__) console.warn('[Rise] SubscriptionService: identify failed:', err);
+      console.error('[Rise] SubscriptionService: identify failed:', err);
     }
   }
 
@@ -140,10 +140,10 @@ class SubscriptionService {
     try {
       // RevenueCat Paywall UI (react-native-purchases-ui)
       // If not using their UI, implement custom flow here.
-      if (__DEV__) console.warn('[Rise] SubscriptionService: RevenueCat Paywall UI requires react-native-purchases-ui');
+      console.error('[Rise] SubscriptionService: RevenueCat Paywall UI requires react-native-purchases-ui');
       return 'cancelled';
     } catch (err) {
-      if (__DEV__) console.warn('[Rise] SubscriptionService: presentPaywall error:', err);
+      console.error('[Rise] SubscriptionService: presentPaywall error:', err);
       return 'error';
     }
   }
@@ -161,7 +161,7 @@ class SubscriptionService {
       this._cacheSubscriptionStatus(active ? 'premium' : 'free');
       return active;
     } catch (err) {
-      if (__DEV__) console.warn('[Rise] SubscriptionService: restorePurchases failed:', err);
+      console.error('[Rise] SubscriptionService: restorePurchases failed:', err);
       return false;
     }
   }

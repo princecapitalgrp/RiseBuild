@@ -83,6 +83,25 @@ describe('AccountIsolationService namespace isolation', () => {
     setActiveAccountUid('uid-B');
     expect(encryptedStorage.getString(MEMORY_SUMMARY)).toContain('uid-B');
   });
+
+  it('logs unconditionally when namespace clearing fails, but still proceeds', () => {
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const mmkv = require('../storage/mmkv');
+    const clearSpy = jest.spyOn(mmkv, 'clearAccountNamespace').mockImplementationOnce(() => {
+      throw new Error('boom');
+    });
+
+    seedAccount('uid-A');
+    expect(() => accountIsolationService.clearLocalUserData('uid-A')).not.toThrow();
+
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      '[Rise] AccountIsolation: namespace clear failed:',
+      expect.any(Error),
+    );
+
+    consoleErrorSpy.mockRestore();
+    clearSpy.mockRestore();
+  });
 });
 
 export {};

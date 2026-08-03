@@ -50,7 +50,7 @@ class ErasureService {
    *   3. Navigating to the onboarding screen.
    *
    * Never throws. If clearAll() fails for any reason, the error is swallowed
-   * and logged in __DEV__ — the UI should still proceed to sign-out and
+   * and logged unconditionally — the UI should still proceed to sign-out and
    * onboarding navigation, as a partial erasure is better than a broken flow.
    */
   async deleteAll(): Promise<void> {
@@ -58,9 +58,7 @@ class ErasureService {
     try {
       encryptedStorage.clearAll();
     } catch (err) {
-      if (__DEV__) {
-        console.warn('[Rise] ErasureService: clearAll() failed:', err);
-      }
+      console.error('[Rise] ErasureService: clearAll() failed:', err);
       // Continue — proceed to notifications cleanup regardless
     }
 
