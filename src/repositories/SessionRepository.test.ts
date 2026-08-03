@@ -41,6 +41,7 @@ const {
   ONBOARDING_DRAFT_THE_WEIGHT,
   ONBOARDING_DRAFT_SAVED_AT,
   CONSENT_TIMESTAMP,
+  SESSION_WAKE_STATE_INFERRED,
 } = require('../storage/keys');
 
 beforeEach(() => {
@@ -93,6 +94,44 @@ describe('SessionRepository — draft staleness', () => {
     const exactlyOneDayAgo = Date.now() - 24 * 60 * 60 * 1000;
     encryptedStorage.set(ONBOARDING_DRAFT_SAVED_AT, new Date(exactlyOneDayAgo).toISOString());
     expect(sessionRepository.isDraftStale()).toBe(false);
+  });
+});
+
+describe('SessionRepository — failure-path logging', () => {
+  it('logs unconditionally when the draft session is unparseable JSON', () => {
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    encryptedStorage.set(ONBOARDING_DRAFT_SESSION, '{not valid json');
+
+    expect(sessionRepository.getDraftSession()).toBeNull();
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      `[Rise] SessionRepository: failed to JSON.parse key "${ONBOARDING_DRAFT_SESSION}"`,
+    );
+
+    consoleErrorSpy.mockRestore();
+  });
+
+  it('logs unconditionally when the draft session is not an object', () => {
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    encryptedStorage.set(ONBOARDING_DRAFT_SESSION, '"just a string"');
+
+    expect(sessionRepository.getDraftSession()).toBeNull();
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      '[Rise] SessionRepository: draft session is not an object — ignoring',
+    );
+
+    consoleErrorSpy.mockRestore();
+  });
+
+  it('logs unconditionally when the stored WakeState value is invalid', () => {
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    encryptedStorage.set(SESSION_WAKE_STATE_INFERRED, 'not-a-real-wake-state');
+
+    expect(sessionRepository.getInferredWakeState()).toBeNull();
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      '[Rise] SessionRepository: invalid WakeState value "not-a-real-wake-state" — ignoring',
+    );
+
+    consoleErrorSpy.mockRestore();
   });
 });
 

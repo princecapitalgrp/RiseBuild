@@ -64,4 +64,32 @@ describe('CheckInRepository', () => {
     expect(checkInRepository.hasCheckedInToday()).toBe(false);
     warnSpy.mockRestore();
   });
+
+  it('logs unconditionally when saveCheckIn receives an invalid record', () => {
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    checkInRepository.saveCheckIn({ not: 'a valid check-in' });
+
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      '[Rise] CheckInRepository: saveCheckIn validation failed — not written:',
+      expect.any(Object),
+    );
+    expect(encryptedStorage.getString(CHECKIN_LATEST)).toBeUndefined();
+
+    consoleErrorSpy.mockRestore();
+  });
+
+  it('logs unconditionally when stored JSON is unparseable', () => {
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    encryptedStorage.set(CHECKIN_LATEST, '{not valid json');
+
+    const result = checkInRepository.getLatestCheckIn();
+
+    expect(result).toBeNull();
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      `[Rise] CheckInRepository: failed to JSON.parse key "${CHECKIN_LATEST}"`,
+    );
+
+    consoleErrorSpy.mockRestore();
+  });
 });

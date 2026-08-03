@@ -81,16 +81,12 @@ class SessionRepository {
     try {
       parsed = JSON.parse(raw);
     } catch {
-      if (__DEV__) {
-        console.warn(`[Rise] SessionRepository: failed to JSON.parse key "${ONBOARDING_DRAFT_SESSION}"`);
-      }
+      console.error(`[Rise] SessionRepository: failed to JSON.parse key "${ONBOARDING_DRAFT_SESSION}"`);
       return null;
     }
 
     if (typeof parsed !== 'object' || parsed === null) {
-      if (__DEV__) {
-        console.warn(`[Rise] SessionRepository: draft session is not an object — ignoring`);
-      }
+      console.error(`[Rise] SessionRepository: draft session is not an object — ignoring`);
       return null;
     }
 
@@ -287,9 +283,7 @@ class SessionRepository {
 
     const result = wakeStateSchema.safeParse(raw);
     if (!result.success) {
-      if (__DEV__) {
-        console.warn(`[Rise] SessionRepository: invalid WakeState value "${raw}" — ignoring`);
-      }
+      console.error(`[Rise] SessionRepository: invalid WakeState value "${raw}" — ignoring`);
       return null;
     }
 

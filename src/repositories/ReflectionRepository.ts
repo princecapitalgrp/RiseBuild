@@ -12,7 +12,7 @@
  *   - Never imports @react-native-firebase. No Firestore access.
  *   - Raw user text fields (helpedMost, gotInWay, note) are never sent anywhere.
  *   - All reads go through validateAndParse — never raw JSON.cast.
- *   - Never throws. Returns null on read failure. Logs in __DEV__ on write failure.
+ *   - Never throws. Returns null on read failure. Logs unconditionally on write failure.
  */
 
 import { encryptedStorage } from '../storage/mmkv';
@@ -33,14 +33,12 @@ class ReflectionRepository {
 
   /**
    * Validates and writes a Reflection to the date-keyed slot.
-   * If validation fails: logs in development, does not write, does not throw.
+   * If validation fails: logs unconditionally, does not write, does not throw.
    */
   saveReflection(reflection: Reflection): void {
     const result = ReflectionSchema.safeParse(reflection);
     if (!result.success) {
-      if (__DEV__) {
-        console.warn('[Rise] ReflectionRepository: saveReflection validation failed — not written:', result.error.flatten());
-      }
+      console.error('[Rise] ReflectionRepository: saveReflection validation failed — not written:', result.error.flatten());
       return;
     }
 
@@ -109,9 +107,7 @@ class ReflectionRepository {
     try {
       parsed = JSON.parse(raw);
     } catch {
-      if (__DEV__) {
-        console.warn(`[Rise] ReflectionRepository: failed to JSON.parse key "${key}"`);
-      }
+      console.error(`[Rise] ReflectionRepository: failed to JSON.parse key "${key}"`);
       return null;
     }
 

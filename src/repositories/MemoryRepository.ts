@@ -10,7 +10,7 @@
  * Architecture constraints:
  *   - Never imports @react-native-firebase. No Firestore access.
  *   - All reads go through validateAndParse — never raw JSON.cast.
- *   - Never throws. Returns null on read failure. Logs in __DEV__ on write failure.
+ *   - Never throws. Returns null on read failure. Logs unconditionally on write failure.
  *   - TrustSignal is stored both standalone (TRUST_SIGNAL) and embedded
  *     in MemorySummary.trustSignal. saveTrustSignal() keeps both in sync.
  */
@@ -58,9 +58,7 @@ class MemoryRepository {
     try {
       parsed = JSON.parse(raw);
     } catch {
-      if (__DEV__) {
-        console.warn('[Rise] MemoryRepository: failed to JSON.parse MEMORY_SUMMARY');
-      }
+      console.error('[Rise] MemoryRepository: failed to JSON.parse MEMORY_SUMMARY');
       return null;
     }
 
@@ -69,14 +67,12 @@ class MemoryRepository {
 
   /**
    * Validates and writes a MemorySummary.
-   * If validation fails: logs in development, does not write, does not throw.
+   * If validation fails: logs unconditionally, does not write, does not throw.
    */
   saveMemorySummary(summary: MemorySummary): void {
     const result = MemorySummarySchema.safeParse(summary);
     if (!result.success) {
-      if (__DEV__) {
-        console.warn('[Rise] MemoryRepository: saveMemorySummary validation failed:', result.error.flatten());
-      }
+      console.error('[Rise] MemoryRepository: saveMemorySummary validation failed:', result.error.flatten());
       return;
     }
     encryptedStorage.set(MEMORY_SUMMARY, JSON.stringify(result.data));
@@ -124,9 +120,7 @@ class MemoryRepository {
     try {
       parsed = JSON.parse(raw);
     } catch {
-      if (__DEV__) {
-        console.warn('[Rise] MemoryRepository: failed to JSON.parse TRUST_SIGNAL');
-      }
+      console.error('[Rise] MemoryRepository: failed to JSON.parse TRUST_SIGNAL');
       return null;
     }
 
@@ -139,9 +133,7 @@ class MemoryRepository {
   saveTrustSignal(signal: TrustSignal): void {
     const result = TrustSignalSchema.safeParse(signal);
     if (!result.success) {
-      if (__DEV__) {
-        console.warn('[Rise] MemoryRepository: saveTrustSignal validation failed:', result.error.flatten());
-      }
+      console.error('[Rise] MemoryRepository: saveTrustSignal validation failed:', result.error.flatten());
       return;
     }
 

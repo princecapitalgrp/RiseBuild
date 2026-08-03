@@ -11,7 +11,7 @@
  *   - Never imports @react-native-firebase. No Firestore access.
  *   - All reads go through validateAndParse — never raw JSON.cast.
  *   - All writes validate before persisting — corrupt data never enters MMKV.
- *   - Never throws. Returns null on read failure. Logs in __DEV__ on write failure.
+ *   - Never throws. Returns null on read failure. Logs unconditionally on write failure.
  *   - encryptedStorage accessed only via the singleton from src/storage/mmkv.ts.
  */
 
@@ -47,9 +47,7 @@ class ProfileRepository {
     try {
       parsed = JSON.parse(raw);
     } catch {
-      if (__DEV__) {
-        console.warn(`[Rise] ProfileRepository: failed to JSON.parse key "${PROFILE_ONBOARDING}"`);
-      }
+      console.error(`[Rise] ProfileRepository: failed to JSON.parse key "${PROFILE_ONBOARDING}"`);
       return null;
     }
 
@@ -72,18 +70,16 @@ class ProfileRepository {
 
   /**
    * Validates and writes OnboardingProfile to MMKV.
-   * If validation fails: logs in development, does not write, does not throw.
+   * If validation fails: logs unconditionally, does not write, does not throw.
    * Use this for the final write at onboarding completion and for Settings updates.
    */
   saveOnboardingProfile(profile: OnboardingProfile): void {
     const result = OnboardingProfileSchema.safeParse(profile);
     if (!result.success) {
-      if (__DEV__) {
-        console.warn(
-          `[Rise] ProfileRepository: saveOnboardingProfile validation failed — not written:`,
-          result.error.flatten()
-        );
-      }
+      console.error(
+        `[Rise] ProfileRepository: saveOnboardingProfile validation failed — not written:`,
+        result.error.flatten()
+      );
       return;
     }
 
@@ -108,9 +104,7 @@ class ProfileRepository {
     try {
       parsed = JSON.parse(raw);
     } catch {
-      if (__DEV__) {
-        console.warn(`[Rise] ProfileRepository: failed to JSON.parse key "${PROFILE_USER}"`);
-      }
+      console.error(`[Rise] ProfileRepository: failed to JSON.parse key "${PROFILE_USER}"`);
       return null;
     }
 
@@ -119,17 +113,15 @@ class ProfileRepository {
 
   /**
    * Validates and writes UserProfile to MMKV.
-   * If validation fails: logs in development, does not write, does not throw.
+   * If validation fails: logs unconditionally, does not write, does not throw.
    */
   saveUserProfile(profile: UserProfile): void {
     const result = UserProfileSchema.safeParse(profile);
     if (!result.success) {
-      if (__DEV__) {
-        console.warn(
-          `[Rise] ProfileRepository: saveUserProfile validation failed — not written:`,
-          result.error.flatten()
-        );
-      }
+      console.error(
+        `[Rise] ProfileRepository: saveUserProfile validation failed — not written:`,
+        result.error.flatten()
+      );
       return;
     }
 

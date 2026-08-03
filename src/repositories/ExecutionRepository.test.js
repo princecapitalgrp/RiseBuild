@@ -72,3 +72,37 @@ describe('ExecutionRepository.getExecutionHistory', () => {
     expect(history.map(record => record.sessionCompleted)).toEqual([true, false]);
   });
 });
+
+describe('ExecutionRepository failure-path logging', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('logs unconditionally when saveExecution receives an invalid record', () => {
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    executionRepository.saveExecution({ not: 'a valid execution record' });
+
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      '[Rise] ExecutionRepository: saveExecution validation failed — not written:',
+      expect.any(Object),
+    );
+    expect(encryptedStorage.set).not.toHaveBeenCalled();
+
+    consoleErrorSpy.mockRestore();
+  });
+
+  it('logs unconditionally when stored JSON is unparseable', () => {
+    const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    encryptedStorage.getString.mockReturnValue('{not valid json');
+
+    const result = executionRepository.getLatestExecution();
+
+    expect(result).toBeNull();
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      '[Rise] ExecutionRepository: failed to JSON.parse key "solis.execution.latest"',
+    );
+
+    consoleErrorSpy.mockRestore();
+  });
+});

@@ -12,7 +12,7 @@
  * Architecture constraints:
  *   - Never imports @react-native-firebase. No Firestore access.
  *   - All reads go through validateAndParse — never raw JSON.cast.
- *   - Never throws. Returns null on read failure. Logs in __DEV__ on write failure.
+ *   - Never throws. Returns null on read failure. Logs unconditionally on write failure.
  */
 
 import { encryptedStorage } from '../storage/mmkv';
@@ -35,14 +35,12 @@ class ExecutionRepository {
   /**
    * Validates and writes an ExecutionRecord to both the date-keyed history slot
    * and EXECUTION_LATEST.
-   * If validation fails: logs in development, does not write, does not throw.
+   * If validation fails: logs unconditionally, does not write, does not throw.
    */
   saveExecution(record: ExecutionRecord): void {
     const result = ExecutionRecordSchema.safeParse(record);
     if (!result.success) {
-      if (__DEV__) {
-        console.warn('[Rise] ExecutionRepository: saveExecution validation failed — not written:', result.error.flatten());
-      }
+      console.error('[Rise] ExecutionRepository: saveExecution validation failed — not written:', result.error.flatten());
       return;
     }
 
@@ -122,9 +120,7 @@ class ExecutionRepository {
     try {
       parsed = JSON.parse(raw);
     } catch {
-      if (__DEV__) {
-        console.warn(`[Rise] ExecutionRepository: failed to JSON.parse key "${key}"`);
-      }
+      console.error(`[Rise] ExecutionRepository: failed to JSON.parse key "${key}"`);
       return null;
     }
 
